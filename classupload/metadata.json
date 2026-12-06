@@ -1,0 +1,6 @@
+{
+  "name": "ICC Media Class - Learning AI Video",
+  "description": "Classroom media screening and student upload platform for Learning AI Video.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

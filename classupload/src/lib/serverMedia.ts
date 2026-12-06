@@ -1,0 +1,63 @@
+import { auth } from './firebase';
+import type { AuthUser, MediaSubmission, MediaType } from '../types';
+const API = '/classupload/api';
+async function token() {
+  if (!auth.currentUser) throw new Error('Please sign in with Google.');
+  return auth.currentUser.getIdToken();
+}
+async function request(path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', `Bearer ${await token()}`);
+  const result = await fetch(API + path, {...init, headers, credentials: 'same-origin', cache: 'no-store'});
+  if (!result.ok) throw new Error((await result.json().catch(() => null))?.error || `Server request failed (${result.status}).`);
+  return result;
+}
+export async function clearMediaSession() {
+  try { await fetch(API + '/session', {method: 'DELETE', credentials: 'same-origin'}); } catch { /* sign-out still proceeds */ }
+}
+export type ServerUploadHandle = {promise: Promise<MediaSubmission>; cancel: () => void};
+export function startServerMediaUpload(params: {projectId: string; file: File; mediaType: MediaType; title: string; description: string; user: AuthUser; uploadId: string; onProgress: (progress: {percent: number; bytesTransferred: number; totalBytes: number}) => void}): ServerUploadHandle {
+  let xhr: XMLHttpRequest | null = null;
+  let canceled = false;
+  const promise = new Promise<MediaSubmission>((resolve, reject) => {
+    void token().then(t => {
+      if (canceled) { reject(new Error('Upload canceled.')); return; }
+      const x = xhr = new XMLHttpRequest();
+      x.open('POST', API + '/uploads');
+      x.timeout = 15 * 60 * 1000;
+      x.setRequestHeader('Authorization', `Bearer ${t}`);
+      x.setRequestHeader('Content-Type', params.file.type);
+      x.setRequestHeader('X-Upload-Metadata', btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({projectId: params.projectId, title: params.title, description: params.description, fileName: params.file.name, uploadId: params.uploadId})))));
+      x.upload.onprogress = e => params.onProgress({percent: Math.min(99,Math.round(100*e.loaded/params.file.size)),bytesTransferred:e.loaded,totalBytes:params.file.size});
+      x.onerror = () => reject(new Error('Upload connection failed.'));
+      x.ontimeout = () => reject(new Error('Upload timed out.'));
+      x.onabort = () => reject(new Error('Upload canceled.'));
+      x.onload = () => {
+        try {
+          const body = JSON.parse(x.responseText);
+          if (x.status !== 201) throw new Error(body.error || `Upload failed (${x.status}).`);
+          params.onProgress({percent:100,bytesTransferred:params.file.size,totalBytes:params.file.size});
+          resolve(body);
+        } catch (error) { reject(error); }
+      };
+      x.send(params.file);
+    }).catch(reject);
+  });
+  return {promise, cancel: () => {canceled = true; xhr?.abort();}};
+}
+export function subscribeServerMediaUploads(onData: (items: MediaSubmission[])=>void, onError?: (error: Error)=>void) {
+  let active = true;
+  let timer: ReturnType<typeof setTimeout>;
+  let reported = false;
+  const poll = async () => {
+    try {
+      const data = await (await request('/uploads')).json();
+      if (active) onData(data);
+      reported = false;
+    } catch (error) { if(active && !reported) {reported = true; onError?.(error instanceof Error ? error : new Error('Could not load uploads.'));} }
+    finally { if(active) timer = setTimeout(poll, 10000); }
+  };
+  void poll();
+  return () => {active = false; clearTimeout(timer);};
+}
+export async function deleteServerMediaUpload(item: MediaSubmission) { await request('/uploads/' + encodeURIComponent(item.id), {method:'DELETE'}); }

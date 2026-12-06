@@ -1,0 +1,754 @@
+import { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Film,
+  Maximize2,
+  MessageSquare,
+  Pencil,
+  Play,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { AuthUser, CommentItem, MediaSubmission, ProjectItem } from '../types';
+import { formatFileSize, formatRelativeTime } from '../lib/classroomStore';
+import { GoogleBadgeAvatar, GoogleLogoSvg } from './GoogleBadgeAvatar';
+import { ResilientImage } from './MediaFrame';
+import { UploadPanel } from './UploadPanel';
+import { CommentThread } from './CommentThread';
+
+type MediaFilter = 'all' | 'video' | 'image';
+type SortKey = 'newest' | 'oldest' | 'comments' | 'author';
+
+interface ProjectDetailPageProps {
+  mode: 'lecturer' | 'student';
+  project: ProjectItem;
+  isVirtualProject?: boolean;
+  submissions: MediaSubmission[];
+  comments: CommentItem[];
+  user: AuthUser | null;
+  serverLoading: boolean;
+  onBack: () => void;
+  onEditProject?: () => void;
+  onCopyStudentLink?: () => void;
+  onRequestSignIn: () => void;
+  onUploaded: (submission: MediaSubmission) => void;
+  onDeleteSubmission: (submission: MediaSubmission) => void;
+  onOpenCinema: (index: number, autoFullscreen: boolean) => void;
+  onAddComment: (
+    submissionId: string,
+    text: string,
+    parentId: string | null,
+    replyToName?: string,
+  ) => void;
+  onDeleteComment: (commentId: string) => void;
+}
+
+export function ProjectDetailPage({
+  mode,
+  project,
+  isVirtualProject = false,
+  submissions,
+  comments,
+  user,
+  serverLoading,
+  onBack,
+  onEditProject,
+  onCopyStudentLink,
+  onRequestSignIn,
+  onUploaded,
+  onDeleteSubmission,
+  onOpenCinema,
+  onAddComment,
+  onDeleteComment,
+}: ProjectDetailPageProps) {
+  const [filter, setFilter] = useState<MediaFilter>('all');
+  const [sortBy, setSortBy] = useState<SortKey>('newest');
+  const [expandedCommentId, setExpandedCommentId] = useState<string | null>(null);
+  const [detailSubmissionId, setDetailSubmissionId] = useState<string | null>(null);
+  const [confirmDeleteSubId, setConfirmDeleteSubId] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const isLecturer = mode === 'lecturer';
+
+  const commentCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of comments) {
+      map.set(c.submissionId, (map.get(c.submissionId) || 0) + 1);
+    }
+    return map;
+  }, [comments]);
+
+  const filteredSubmissions = useMemo(() => {
+    const base =
+      filter === 'all' ? submissions : submissions.filter((s) => s.mediaType === filter);
+    const list = [...base];
+    if (sortBy === 'newest') {
+      list.sort((a, b) => b.createdAt - a.createdAt);
+    } else if (sortBy === 'oldest') {
+      list.sort((a, b) => a.createdAt - b.createdAt);
+    } else if (sortBy === 'comments') {
+      list.sort(
+        (a, b) => (commentCountMap.get(b.id) || 0) - (commentCountMap.get(a.id) || 0),
+      );
+    } else if (sortBy === 'author') {
+      list.sort((a, b) => a.uploaderName.localeCompare(b.uploaderName, 'en'));
+    }
+    return list;
+  }, [submissions, filter, sortBy, commentCountMap]);
+
+  const videoCount = submissions.filter((s) => s.mediaType === 'video').length;
+  const imageCount = submissions.filter((s) => s.mediaType === 'image').length;
+
+  const activeDetailSubmission = useMemo(
+    () => submissions.find((s) => s.id === detailSubmissionId) || null,
+    [submissions, detailSubmissionId],
+  );
+
+  function openCinemaForSubmission(submissionId: string, autoFullscreen: boolean) {
+    const idx = submissions.findIndex((s) => s.id === submissionId);
+    onOpenCinema(idx >= 0 ? idx : 0, autoFullscreen);
+  }
+
+  function handleCopy() {
+    if (!onCopyStudentLink) return;
+    onCopyStudentLink();
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 1800);
+  }
+
+  return (
+    <main className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-8 pb-24 space-y-8">
+      {/* Back Breadcrumb */}
+      <div className="flex items-center justify-between gap-4">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-[#52525B] hover:text-[#111113] transition-colors whitespace-nowrap"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          All Projects
+        </button>
+
+        {isLecturer && onEditProject && !isVirtualProject && (
+          <button
+            type="button"
+            onClick={onEditProject}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#52525B] hover:text-[#111113] px-3 py-1.5 rounded-lg hover:bg-[#EFEFEC] transition-colors whitespace-nowrap"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            Edit Project
+          </button>
+        )}
+      </div>
+
+      {/* Project Header (no week or due date) */}
+      <section className="pb-7 border-b border-[#E4E4E7]">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+          <div className="space-y-2.5 max-w-3xl">
+            <div className="flex items-center gap-2 text-xs text-[#71717A] flex-wrap tabular-nums">
+              <span className="font-mono text-[#111113]">/classupload/student/{project.slug}</span>
+              <span aria-hidden="true">·</span>
+              <span>{submissions.length} works</span>
+              <span aria-hidden="true">·</span>
+              <span>{comments.length} comments</span>
+            </div>
+
+            <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-[#111113] leading-[1.16]">
+              {project.title}
+            </h1>
+
+            {project.description && (
+              <p className="text-sm sm:text-[15px] text-[#52525B] leading-relaxed">
+                {project.description}
+              </p>
+            )}
+          </div>
+
+          {isLecturer && (
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {onCopyStudentLink && (
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium bg-white border border-[#D4D4D8] text-[#111113] rounded-lg hover:bg-[#EFEFEC] transition-colors whitespace-nowrap shrink-0"
+                >
+                  {copiedLink ? (
+                    <>
+                      <Check className="w-4 h-4 text-[#15803D]" />
+                      Copied Student URL
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4 text-[#52525B]" />
+                      Copy Student URL
+                    </>
+                  )}
+                </button>
+              )}
+
+              {submissions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCinema(0, true)}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium bg-[#111113] text-white rounded-lg hover:bg-[#27272A] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Maximize2 className="w-4 h-4" />
+                  Fullscreen Viewer
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Sign-in reminder for lecturer viewing cloud submissions */}
+      {isLecturer && !user && (
+        <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-xl bg-white border border-[#E4E4E7]">
+          <p className="text-xs sm:text-sm text-[#52525B]">
+            Sign in with Google to sync all student images and videos uploaded to the class server.
+          </p>
+          <button
+            type="button"
+            onClick={onRequestSignIn}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium bg-[#111113] text-white rounded-lg hover:bg-[#27272A] transition-colors whitespace-nowrap shrink-0"
+          >
+            <span className="w-3.5 h-3.5 rounded-full bg-white p-[1px] inline-flex items-center justify-center">
+              <GoogleLogoSvg className="w-full h-full" />
+            </span>
+            Sign in with Google
+          </button>
+        </section>
+      )}
+
+      {/* STUDENT ONLY: Upload Studio */}
+      {!isLecturer && (
+        <UploadPanel
+          projectId={project.slug}
+          user={user}
+          onRequestSignIn={onRequestSignIn}
+          onUploaded={onUploaded}
+        />
+      )}
+
+      {/* Media Filter & Sort Toolbar */}
+      <section className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4 flex-wrap">
+            <h2 className="font-display text-lg sm:text-xl font-semibold text-[#111113]">
+              {isLecturer ? 'Submitted Works' : 'Class Gallery & Feedback'}
+            </h2>
+
+            <div
+              className="inline-flex items-center gap-1 p-1 bg-[#EFEFEC] rounded-lg"
+              role="group"
+              aria-label="Filter submissions"
+            >
+              {(
+                [
+                  { id: 'all', label: `All ${submissions.length}` },
+                  { id: 'video', label: `Videos ${videoCount}` },
+                  { id: 'image', label: `Images ${imageCount}` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap tabular-nums ${
+                    filter === tab.id
+                      ? 'bg-white text-[#111113] shadow-xs'
+                      : 'text-[#52525B] hover:text-[#111113]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {serverLoading && (
+              <span className="text-xs text-[#71717A]">Syncing class server...</span>
+            )}
+            <label htmlFor="sort-submissions" className="sr-only">
+              Sort by
+            </label>
+            <select
+              id="sort-submissions"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortKey)}
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-[#E4E4E7] rounded-lg text-[#111113] focus:border-[#1D4ED8] focus:outline-none"
+            >
+              <option value="newest">Newest</option>
+              <option value="oldest">Oldest</option>
+              <option value="comments">Most Commented</option>
+              <option value="author">Author Name</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Empty state */}
+        {filteredSubmissions.length === 0 ? (
+          <div className="bg-white border border-[#E4E4E7] rounded-2xl p-12 text-center space-y-3">
+            <p className="font-display text-lg font-semibold text-[#111113]">
+              {submissions.length === 0
+                ? 'No submissions yet'
+                : 'No works match the selected filter'}
+            </p>
+            <p className="text-sm text-[#52525B] max-w-md mx-auto leading-relaxed">
+              {isLecturer
+                ? `Share /classupload/student/${project.slug} with your students so they can upload images and videos.`
+                : 'Select an image or video above to upload the first submission for this project.'}
+            </p>
+          </div>
+        ) : isLecturer ? (
+          /* ===================== LECTURER SCREENING GRID ===================== */
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {filteredSubmissions.map((item) => {
+              const count = commentCountMap.get(item.id) || 0;
+              const confirmingDelete = confirmDeleteSubId === item.id;
+              const canDelete =
+                (user !== null &&
+                  (user.uid === item.uploaderUid || user.email === 'wowhapjs4@gmail.com'));
+
+              return (
+                <article
+                  key={item.id}
+                  className="group bg-white border border-[#E4E4E7] rounded-2xl overflow-hidden flex flex-col hover:border-[#A1A1AA] transition-colors"
+                >
+                  <div className="relative aspect-[16/10] bg-[#050505] overflow-hidden">
+                    {item.mediaType === 'video' ? (
+                      <video
+                        src={item.mediaUrl}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <ResilientImage
+                        src={item.mediaUrl}
+                        alt={item.title}
+                        title={item.title}
+                        dark
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                      />
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => openCinemaForSubmission(item.id, false)}
+                      aria-label={`View ${item.title}`}
+                      className="absolute inset-0 bg-black/0 group-hover:bg-black/35 transition-colors flex items-center justify-center"
+                    >
+                      <span className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-black/80 text-white text-xs font-medium border border-white/20">
+                        {item.mediaType === 'video' ? (
+                          <>
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            Play Video
+                          </>
+                        ) : (
+                          <>
+                            <Maximize2 className="w-3.5 h-3.5" />
+                            Inspect
+                          </>
+                        )}
+                      </span>
+                    </button>
+
+                    {item.mediaType === 'video' && (
+                      <span className="pointer-events-none absolute top-3 left-3 w-7 h-7 rounded-full bg-black/70 text-white inline-flex items-center justify-center">
+                        <Film className="w-3.5 h-3.5" />
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs text-[#71717A]">
+                        <span className="tabular-nums">
+                          {item.mediaType === 'video' ? 'Video' : 'Image'}
+                          {' · '}
+                          {formatFileSize(item.fileSize)}
+                          {' · '}
+                          {formatRelativeTime(item.createdAt)}
+                        </span>
+
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDeleteSubId(confirmingDelete ? null : item.id)
+                            }
+                            aria-label="Delete submission"
+                            className="p-1 rounded-md text-[#A1A1AA] hover:text-[#DC2626] hover:bg-[#FEE2E2]/50 transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <h3 className="font-display text-base font-semibold text-[#111113] line-clamp-1">
+                        {item.title}
+                      </h3>
+
+                      {item.description && (
+                        <p className="text-xs text-[#52525B] line-clamp-2 leading-relaxed">
+                          {item.description}
+                        </p>
+                      )}
+                    </div>
+
+                    {confirmingDelete ? (
+                      <div className="pt-3 border-t border-[#E4E4E7] flex items-center justify-between gap-2 text-xs">
+                        <span className="text-[#991B1B] font-medium">Delete submission?</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteSubId(null)}
+                            className="px-2.5 py-1 rounded border border-[#E4E4E7] text-[#52525B]"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteSubId(null);
+                              onDeleteSubmission(item);
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#DC2626] text-white"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="pt-3.5 border-t border-[#E4E4E7] flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <GoogleBadgeAvatar
+                            name={item.uploaderName}
+                            photoUrl={item.uploaderPhotoUrl}
+                            size="xs"
+                          />
+                          <span className="text-xs font-medium text-[#111113] truncate">
+                            {item.uploaderName}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setDetailSubmissionId(item.id)}
+                            className="inline-flex items-center gap-1 text-xs text-[#52525B] hover:text-[#111113] tabular-nums px-2 py-1 rounded-md hover:bg-[#F4F4F5] transition-colors whitespace-nowrap"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            {count}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openCinemaForSubmission(item.id, true)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-[#111113] text-white rounded-md hover:bg-[#27272A] transition-colors whitespace-nowrap"
+                          >
+                            <Maximize2 className="w-3 h-3" />
+                            Fullscreen
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          /* ===================== STUDENT GALLERY + COMMENTS/REPLIES ===================== */
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            {filteredSubmissions.map((item) => {
+              const itemComments = comments.filter((c) => c.submissionId === item.id);
+              const isExpanded = expandedCommentId === item.id;
+              const isOwner = user !== null && user.uid === item.uploaderUid;
+              const confirmingDelete = confirmDeleteSubId === item.id;
+
+              return (
+                <article
+                  key={item.id}
+                  className="bg-white border border-[#E4E4E7] rounded-2xl overflow-hidden flex flex-col"
+                >
+                  <div className="relative aspect-[16/10] bg-[#050505] overflow-hidden">
+                    {item.mediaType === 'video' ? (
+                      <video
+                        src={item.mediaUrl}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-contain bg-black"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setDetailSubmissionId(item.id)}
+                        className="w-full h-full block text-left"
+                        aria-label={`Open ${item.title}`}
+                      >
+                        <ResilientImage
+                          src={item.mediaUrl}
+                          alt={item.title}
+                          title={item.title}
+                          dark
+                          className="w-full h-full object-cover hover:scale-[1.01] transition-transform duration-300"
+                        />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="p-5 sm:p-6 space-y-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <GoogleBadgeAvatar
+                          name={item.uploaderName}
+                          photoUrl={item.uploaderPhotoUrl}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[#111113] truncate">
+                            {item.uploaderName}
+                          </p>
+                          <p className="text-[11px] text-[#71717A] tabular-nums">
+                            {item.mediaType === 'video' ? 'Video' : 'Image'}
+                            {' · '}
+                            {formatFileSize(item.fileSize)}
+                            {' · '}
+                            {formatRelativeTime(item.createdAt)}
+                             · Class server
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openCinemaForSubmission(item.id, false)}
+                          aria-label="Open larger view"
+                          className="p-1.5 rounded-md text-[#71717A] hover:text-[#111113] hover:bg-[#F4F4F5] transition-colors"
+                          title="Larger view"
+                        >
+                          <Maximize2 className="w-4 h-4" />
+                        </button>
+                        {isOwner && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDeleteSubId(confirmingDelete ? null : item.id)
+                            }
+                            aria-label="Delete my submission"
+                            className="p-1.5 rounded-md text-[#A1A1AA] hover:text-[#DC2626] hover:bg-[#FEE2E2]/50 transition-colors"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <h3 className="font-display text-lg font-semibold text-[#111113]">
+                        {item.title}
+                      </h3>
+                      {item.description && (
+                        <p className="text-sm text-[#52525B] leading-relaxed whitespace-pre-wrap">
+                          {item.description}
+                        </p>
+                      )}
+                    </div>
+
+                    {confirmingDelete && (
+                      <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] flex items-center justify-between gap-2 text-xs">
+                        <span className="text-[#991B1B] font-medium">
+                          Delete your submission?
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteSubId(null)}
+                            className="px-2.5 py-1 rounded bg-white border border-[#E4E4E7] text-[#52525B]"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteSubId(null);
+                              onDeleteSubmission(item);
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#DC2626] text-white"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="pt-3.5 border-t border-[#E4E4E7] flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedCommentId(isExpanded ? null : item.id)
+                        }
+                        aria-expanded={isExpanded}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#111113] hover:text-[#1D4ED8] transition-colors whitespace-nowrap tabular-nums"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        Comments ({itemComments.length})
+                        {isExpanded ? (
+                          <ChevronUp className="w-3.5 h-3.5 text-[#71717A]" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5 text-[#71717A]" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setDetailSubmissionId(item.id)}
+                        className="text-xs font-medium text-[#52525B] hover:text-[#111113] hover:underline whitespace-nowrap"
+                      >
+                        Open Details
+                      </button>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="pt-3">
+                        <CommentThread
+                          comments={itemComments}
+                          user={user}
+                          canModerate={false}
+                          onAddComment={(text, parentId, replyToName) =>
+                            onAddComment(item.id, text, parentId, replyToName)
+                          }
+                          onDeleteComment={onDeleteComment}
+                          onRequestSignIn={onRequestSignIn}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Split Submission Detail + Comments Modal */}
+      {activeDetailSubmission && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label={activeDetailSubmission.title}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDetailSubmissionId(null);
+          }}
+        >
+          <div className="w-full max-w-6xl max-h-[92vh] bg-white rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 shadow-2xl border border-[#E4E4E7]">
+            <div className="lg:col-span-7 bg-[#050505] flex flex-col justify-between min-h-[260px] lg:min-h-[560px]">
+              <div className="flex-1 flex items-center justify-center p-4 sm:p-6 overflow-hidden">
+                {activeDetailSubmission.mediaType === 'video' ? (
+                  <video
+                    src={activeDetailSubmission.mediaUrl}
+                    controls
+                    playsInline
+                    className="max-w-full max-h-[68vh] rounded-lg bg-black"
+                  />
+                ) : (
+                  <ResilientImage
+                    src={activeDetailSubmission.mediaUrl}
+                    alt={activeDetailSubmission.title}
+                    title={activeDetailSubmission.title}
+                    dark
+                    className="max-w-full max-h-[68vh] object-contain rounded-lg"
+                  />
+                )}
+              </div>
+              <div className="px-5 py-3 border-t border-white/10 flex items-center justify-between gap-3 text-xs text-zinc-400">
+                <span className="truncate">{activeDetailSubmission.fileName}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = activeDetailSubmission.id;
+                    setDetailSubmissionId(null);
+                    openCinemaForSubmission(id, true);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-white whitespace-nowrap shrink-0"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  Fullscreen
+                </button>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 flex flex-col max-h-[55vh] lg:max-h-[92vh]">
+              <div className="flex items-start justify-between gap-3 px-5 sm:px-6 py-4 border-b border-[#E4E4E7] shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <GoogleBadgeAvatar
+                    name={activeDetailSubmission.uploaderName}
+                    photoUrl={activeDetailSubmission.uploaderPhotoUrl}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#111113] truncate">
+                      {activeDetailSubmission.uploaderName}
+                    </p>
+                    <p className="text-[11px] text-[#71717A] tabular-nums">
+                      {activeDetailSubmission.mediaType === 'video' ? 'Video' : 'Image'}
+                      {' · '}
+                      {formatFileSize(activeDetailSubmission.fileSize)}
+                      {' · '}
+                      {formatRelativeTime(activeDetailSubmission.createdAt)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailSubmissionId(null)}
+                  aria-label="Close details"
+                  className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#111113] transition-colors shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-6">
+                <div className="space-y-2">
+                  <h3 className="font-display text-xl font-semibold tracking-tight text-[#111113]">
+                    {activeDetailSubmission.title}
+                  </h3>
+                  {activeDetailSubmission.description && (
+                    <p className="text-sm text-[#52525B] leading-relaxed whitespace-pre-wrap">
+                      {activeDetailSubmission.description}
+                    </p>
+                  )}
+                </div>
+
+                <CommentThread
+                  comments={comments.filter(
+                    (c) => c.submissionId === activeDetailSubmission.id,
+                  )}
+                  user={user}
+                  canModerate={isLecturer}
+                  onAddComment={(text, parentId, replyToName) =>
+                    onAddComment(activeDetailSubmission.id, text, parentId, replyToName)
+                  }
+                  onDeleteComment={onDeleteComment}
+                  onRequestSignIn={onRequestSignIn}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
