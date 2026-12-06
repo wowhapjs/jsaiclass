@@ -39,12 +39,12 @@ test('auth, upload, content validation, persistence, range, ownership and soft-d
   const eventController=new AbortController();
   const events=await api('/project-events',{signal:eventController.signal});assert.equal(events.status,200);
   const reader=events.body.getReader();
-  assert.match(Buffer.from((await reader.read()).value).toString(),'data: changed');
+  assert.match(Buffer.from((await reader.read()).value).toString(),/data: changed/);
   try{
     assert.deepEqual(await projects(),[]);
     assert.equal((await put(other,'demo','create')).status,403);
     assert.equal((await put(lecturer,'demo','create')).status,200);
-    assert.match(Buffer.from((await reader.read()).value).toString(),'data: changed');
+    assert.match(Buffer.from((await reader.read()).value).toString(),/data: changed/);
     assert.equal((await projects())[0].title,'Demo title');
     assert.equal((await put(lecturer,'demo','import',{...body,title:'Stale title'})).status,200);
     assert.equal((await projects())[0].title,'Demo title');
