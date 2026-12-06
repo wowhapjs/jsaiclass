@@ -8,6 +8,7 @@ interface CreateProjectModalProps {
   open: boolean;
   editingProject: ProjectItem | null;
   existingSlugs: string[];
+  saving?: boolean;
   onClose: () => void;
   onSubmit: (data: {
     title: string;
@@ -21,6 +22,7 @@ export function CreateProjectModal({
   open,
   editingProject,
   existingSlugs,
+  saving = false,
   onClose,
   onSubmit,
 }: CreateProjectModalProps) {
@@ -47,7 +49,7 @@ export function CreateProjectModal({
       setCoverUrl(COVER_PRESETS[existingSlugs.length % COVER_PRESETS.length].url);
     }
     setError('');
-  }, [open, editingProject, existingSlugs.length]);
+  }, [open, editingProject]);
 
   useEffect(() => {
     if (!open) return;
@@ -76,6 +78,7 @@ export function CreateProjectModal({
 
   function handleFormSubmit(e: FormEvent) {
     e.preventDefault();
+    if(saving)return;
     const cleanTitle = title.trim();
     const cleanSlug = sanitizeSlug(slug);
 
@@ -259,6 +262,7 @@ export function CreateProjectModal({
             </button>
             <button
               type="submit"
+              disabled={saving}
               className="px-5 py-2 text-sm font-medium bg-[#1D4ED8] text-white rounded-lg hover:bg-[#1E40AF] transition-colors whitespace-nowrap"
             >
               {editingProject ? 'Save Changes' : 'Create Project'}

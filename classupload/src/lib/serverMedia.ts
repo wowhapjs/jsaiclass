@@ -1,5 +1,5 @@
 import { auth } from './firebase';
-import type { AuthUser, MediaSubmission, MediaType } from '../types';
+import type { AuthUser, MediaSubmission, MediaType, ProjectItem } from '../types';
 const API = '/classupload/api';
 async function token() {
   if (!auth.currentUser) throw new Error('Please sign in with Google.');
@@ -80,4 +80,42 @@ export async function readProjectVisibility(slugs: string[]): Promise<Record<str
 }
 export async function updateProjectVisibility(slug: string, hidden: boolean) {
   await request('/project-visibility/'+encodeURIComponent(slug)+'?hidden='+hidden,{method:'PUT'});
+}
+
+export async function readServerProjects(lecturer: boolean, signal?: AbortSignal): Promise<ProjectItem[]> {
+  const response = lecturer
+    ? await request('/projects?scope=lecturer',{signal})
+    : await fetch(API+'/projects',{cache:'no-store',credentials:'same-origin',signal});
+  if(!response.ok) throw new Error('Could not load projects.');
+  const data=await response.json();
+  if(!Array.isArray(data)) throw new Error('Invalid project list.');
+  return data;
+}
+export async function saveServerProject(project: ProjectItem, mode: 'create'|'edit'|'import') {
+  return (await request('/projects/'+encodeURIComponent(project.slug.toLowerCase())+'?mode='+mode,{
+    method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(project),
+  })).json() as Promise<ProjectItem|null>;
+}
+export async function deleteServerProject(slug:string) {
+  await request('/projects/'+encodeURIComponent(slug),{method:'DELETE'});
+}
+export function subscribeServerProjects(lecturer:boolean,onData:(projects:ProjectItem[])=>void,onError:()=>void) {
+  let active=true,busy=false,pending=false;
+  const controller=new AbortController();
+  async function refresh(){
+    if(!active)return;
+    if(busy){pending=true;return;}
+    busy=true;
+    try{const items=await readServerProjects(lecturer,controller.signal);if(active)onData(items);}
+    catch{if(active)onError();}
+    finally{busy=false;if(pending&&active){pending=false;void refresh();}}
+  }
+  const source=new EventSource(API+'/project-events');
+  source.onmessage=()=>void refresh();
+  source.onopen=()=>void refresh();
+  const timer=setInterval(()=>void refresh(),5000);
+  const onFocus=()=>void refresh();
+  window.addEventListener('focus',onFocus);
+  void refresh();
+  return()=>{active=false;controller.abort();source.close();clearInterval(timer);window.removeEventListener('focus',onFocus);};
 }

@@ -18,6 +18,7 @@ export interface ProjectItem {
   coverUrl: string;
   createdAt: number;
   createdByName: string;
+  hidden?: boolean;
 }
 
 export interface MediaSubmission {

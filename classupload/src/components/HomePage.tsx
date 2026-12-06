@@ -143,7 +143,7 @@ export function HomePage({
             <p className="text-sm text-[#52525B] max-w-md mx-auto leading-relaxed">
               {isLecturer
                 ? 'Create your first AI video project with a title and alphanumeric URL name to generate a shareable /classupload/student/[projectname] link.'
-                : 'No projects are listed on this device yet. Open the /classupload/student/[projectname] link shared by your lecturer or enter the project name above.'}
+                : 'No published projects yet. New projects will appear here automatically when your lecturer makes them available.'}
             </p>
             {isLecturer && (
               <div className="pt-2">

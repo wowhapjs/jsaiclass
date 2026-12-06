@@ -31,6 +31,27 @@ test('auth, upload, content validation, persistence, range, ownership and soft-d
   assert.equal((await api('/uploads',{headers:headers(owner.slice(0,-8)+'AAAAAAAA')})).status,401);
   assert.equal((await api('/uploads',{headers:{...headers(owner),'Sec-Fetch-Site':'cross-site'}})).status,403);
   assert.equal((await fetch(origin+'/student/demo')).status,200);
+  const lecturer=makeToken('lecturer');
+  const projects=()=>api('/projects').then(r=>r.json());
+  const adminProjects=()=>api('/projects?scope=lecturer',{headers:headers(lecturer)}).then(r=>r.json());
+  const body={title:'Demo title',description:'Demo description',coverUrl:'/classupload/src/assets/images/project_kinetic_city_1796578120224.jpg'};
+  const put=(token,slug,mode,data=body)=>api('/projects/'+slug+'?mode='+mode,{method:'PUT',headers:{...headers(token),'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const eventController=new AbortController();
+  const events=await api('/project-events',{signal:eventController.signal});assert.equal(events.status,200);
+  const reader=events.body.getReader();
+  assert.match(Buffer.from((await reader.read()).value).toString(),'data: changed');
+  try{
+    assert.deepEqual(await projects(),[]);
+    assert.equal((await put(other,'demo','create')).status,403);
+    assert.equal((await put(lecturer,'demo','create')).status,200);
+    assert.match(Buffer.from((await reader.read()).value).toString(),'data: changed');
+    assert.equal((await projects())[0].title,'Demo title');
+    assert.equal((await put(lecturer,'demo','import',{...body,title:'Stale title'})).status,200);
+    assert.equal((await projects())[0].title,'Demo title');
+    assert.equal((await put(lecturer,'demo','edit',{...body,title:'Edited title'})).status,200);
+    assert.equal((await projects())[0].title,'Edited title');
+    assert.equal((await api('/projects?scope=lecturer',{headers:headers(other)})).status,403);
+  }finally{eventController.abort();await reader.cancel().catch(()=>{});}
   const meta=Buffer.from(JSON.stringify({projectId:'demo',title:'Sample',description:'',fileName:'test.png',uploadId:'test-1'})).toString('base64');
   const upload=(body,type='image/png')=>api('/uploads',{method:'POST',headers:{...headers(owner),'Content-Type':type,'X-Upload-Metadata':meta},body});
   assert.equal((await upload(Buffer.from('fake PNG'))).status,415);
@@ -41,7 +62,6 @@ test('auth, upload, content validation, persistence, range, ownership and soft-d
   assert.equal((await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`)).status,401);
   const range=await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`,{headers:{Cookie:c,Range:'bytes=0-7'}});assert.equal(range.status,206);assert.deepEqual(Buffer.from(await range.arrayBuffer()),png.subarray(0,8));
   assert.equal((await api('/uploads/'+item.id,{method:'DELETE',headers:headers(other)})).status,403);
-  const lecturer=makeToken('lecturer');
   const visibility=()=>api('/project-visibility?slug=demo');
   const toggle=(token,hidden)=>api('/project-visibility/demo?hidden='+hidden,{method:'PUT',headers:headers(token)});
   assert.deepEqual(await (await visibility()).json(),{demo:false});
@@ -49,6 +69,7 @@ test('auth, upload, content validation, persistence, range, ownership and soft-d
   assert.equal((await api('/project-visibility/demo?hidden=true',{method:'PUT'})).status,401);
   assert.equal((await toggle(lecturer,true)).status,200);
   assert.deepEqual(await (await visibility()).json(),{demo:true});
+  assert.deepEqual(await projects(),[]);assert.equal((await adminProjects())[0].hidden,true);
   assert.equal((await (await api('/uploads',{headers:headers(owner)})).json()).length,0);
   assert.equal((await upload(png)).status,404);
   assert.equal((await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`,{headers:{Cookie:c}})).status,404);
@@ -60,8 +81,14 @@ test('auth, upload, content validation, persistence, range, ownership and soft-d
   assert.deepEqual(await (await visibility()).json(),{demo:true});
   assert.equal((await toggle(lecturer,false)).status,200);
   assert.deepEqual(await (await visibility()).json(),{demo:false});
+  assert.equal((await projects())[0].title,'Edited title');
   assert.equal((await (await api('/uploads',{headers:headers(owner)})).json()).length,1);
   assert.equal((await api('/uploads/'+item.id,{method:'DELETE',headers:headers(owner)})).status,200);assert.equal((await (await api('/uploads',{headers:headers(owner)})).json()).length,0);assert.deepEqual(await fs.readFile(path.join(root,'data/trash',item.id,'media')),png);
+  assert.equal((await api('/projects/demo',{method:'DELETE',headers:headers(lecturer)})).status,200);
+  assert.deepEqual(await projects(),[]);
+  assert.equal((await put(lecturer,'demo','import')).status,200);
+  assert.deepEqual(await projects(),[]);
+  await stop();await start();assert.deepEqual(await projects(),[]);
   await stop();
  }finally{if(child&&child.exitCode===null){const done=new Promise(r=>child.once('exit',r));child.kill();await done;}await fs.rm(root,{recursive:true,force:true});}
 });

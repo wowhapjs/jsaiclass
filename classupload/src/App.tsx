@@ -14,21 +14,19 @@ import type {
   ToastMessage,
 } from './types';
 import {
-  COVER_PRESETS,
   SLUG_REGEX,
   STORAGE_KEYS,
   createSafeId,
   loadComments,
   loadProjects,
   saveComments,
-  saveProjects,
 } from './lib/classroomStore';
 import {
   signInWithGoogle,
   signOutUser,
   subscribeAuth,
 } from './lib/firebase';
-import { deleteServerMediaUpload, subscribeServerMediaUploads, clearMediaSession, readProjectVisibility, updateProjectVisibility } from './lib/serverMedia';
+import { deleteServerMediaUpload, subscribeServerMediaUploads, clearMediaSession, updateProjectVisibility, subscribeServerProjects, saveServerProject, deleteServerProject } from './lib/serverMedia';
 const BASE = '/classupload';
 const stripBase = (path: string) => path === BASE || path === BASE + '/' ? '/' : path.startsWith(BASE + '/') ? path.slice(BASE.length) : path;
 
@@ -88,8 +86,8 @@ function AppContent() {
   const [serverSubmissions, setServerSubmissions] = useState<MediaSubmission[]>([]);
   const [serverLoading, setServerLoading] = useState(false);
 
-  // Existing browser-local projects and comments
-  const [projects, setProjects] = useState<ProjectItem[]>(() => loadProjects());
+  // Project catalog is server-owned; old browser storage is retained for one-way import.
+  const [catalogSnapshot,setCatalogSnapshot]=useState<{scope:string;items:ProjectItem[]}|null>(null);
   const [comments, setComments] = useState<CommentItem[]>(() => loadComments());
 
   // Modals & fullscreen cinema viewer
@@ -170,7 +168,6 @@ function AppContent() {
   // Cross-tab sync for local projects & comments
   useEffect(() => {
     function handleStorage(e: StorageEvent) {
-      if (e.key === STORAGE_KEYS.projects) setProjects(loadProjects());
       if (e.key === STORAGE_KEYS.comments) setComments(loadComments());
     }
     window.addEventListener('storage', handleStorage);
@@ -191,65 +188,64 @@ function AppContent() {
   const activeSlug =
     route.kind === 'lecturer-project' || route.kind === 'student-project' ? route.slug : null;
 
-  // Visibility is shared on the class server; legacy project metadata stays local.
-  const [visibility, setVisibility] = useState<Record<string, boolean>>({});
-  const [visibilityReady, setVisibilityReady] = useState(false);
-  const [visibilityError, setVisibilityError] = useState(false);
-  const [visibilityBusy, setVisibilityBusy] = useState(false);
-  const [visibilityRefresh, setVisibilityRefresh] = useState(0);
-  const canToggleVisibility = !!user?.emailVerified && user.email.toLowerCase() === 'wowhapjs4@gmail.com';
-  const visibilityKey = useMemo(() => [...new Set([...projects.map(p=>p.slug.toLowerCase()), ...(activeSlug ? [activeSlug] : [])])].sort().join(','), [projects,activeSlug]);
-  const [checkedKey,setCheckedKey] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        const states=await readProjectVisibility(visibilityKey ? visibilityKey.split(',') : []);
-        if(active) { setVisibility(states);setVisibilityReady(true);setVisibilityError(false);setCheckedKey(visibilityKey); }
-      } catch {
-        if(active) { setVisibilityReady(false);setVisibilityError(true); }
-      } finally {
-        if(active) timer=setTimeout(poll,5000);
-      }
-    };
-    if (!visibilityBusy) void poll();
-    return () => {active=false;clearTimeout(timer);};
-  }, [visibilityKey,visibilityRefresh,visibilityBusy]);
-  const visibilityKnown = visibilityReady && checkedKey === visibilityKey;
-  const hidden = (slug: string) => visibility[slug.toLowerCase()] === true;
-  const studentProjectAvailable = !!activeSlug && visibilityKnown && visibility[activeSlug] === false;
-  const studentProjects = visibilityKnown ? projects.filter(p=>visibility[p.slug.toLowerCase()]===false) : [];
-  const studentSubmissions = visibilityKnown ? allSubmissions.filter(s=>visibility[s.projectId.toLowerCase()]===false) : [];
-  const studentComments = visibilityKnown ? comments.filter(c=>visibility[c.projectId.toLowerCase()]===false) : [];
-  async function handleToggleVisibility(slug: string) {
-    if(!canToggleVisibility || visibilityBusy || !visibilityKnown || typeof visibility[slug]!=='boolean') return;
+  const [visibilityError,setVisibilityError]=useState(false);
+  const [visibilityBusy,setVisibilityBusy]=useState(false);
+  const [visibilityRefresh,setVisibilityRefresh]=useState(0);
+  const [importError,setImportError]=useState(false);
+  const [importing,setImporting]=useState(false);
+  const canToggleVisibility=!!user?.emailVerified && user.email.toLowerCase()==='wowhapjs4@gmail.com' && section==='lecturer';
+  const scope=canToggleVisibility?'lecturer:'+uid:'student';
+  const visibilityKnown=catalogSnapshot?.scope===scope && !visibilityError;
+  const projects=visibilityKnown ? catalogSnapshot.items : [];
+  const visibility=Object.fromEntries(projects.map(p=>[p.slug,!!p.hidden]));
+  const studentProjects=projects.filter(p=>!p.hidden);
+  const studentSlugs=new Set(studentProjects.map(p=>p.slug));
+  const studentProjectAvailable=!!activeSlug&&visibilityKnown&&studentSlugs.has(activeSlug);
+  const studentSubmissions=allSubmissions.filter(s=>studentSlugs.has(s.projectId));
+  const studentComments=comments.filter(c=>studentSlugs.has(c.projectId));
+  const activeProject=activeSlug ? projects.find(p=>p.slug===activeSlug)||null : null;
+  const isVirtualProject=false;
+  const hidden=(slug:string)=>visibility[slug]===true;
+  useEffect(()=>{
+    if(section==='portal')return;
+    setVisibilityError(false);
+    return subscribeServerProjects(canToggleVisibility,items=>{setCatalogSnapshot({scope,items});setVisibilityError(false);},()=>setVisibilityError(true));
+  },[scope,section,canToggleVisibility,visibilityRefresh]);
+  // Import only the authenticated lecturer's legacy browser catalog; never overwrite
+  // a server-owned edit or a deleted project. Keep the browser backup intact.
+  useEffect(()=>{
+    if(!canToggleVisibility)return;
+    let active=true;
+    async function migrate(){
+      setImporting(true);setImportError(false);
+      try{
+        for(const project of loadProjects()){
+          if(!active)return;
+          await saveServerProject({...project,slug:project.slug.toLowerCase()},'import');
+        }
+        if(active)setVisibilityRefresh(v=>v+1);
+      }catch{if(active){setImportError(true);pushToast('Legacy project import failed. Refresh to retry.','error');}}
+      finally{if(active)setImporting(false);}
+    }
+    void migrate();
+    return()=>{active=false;};
+  },[canToggleVisibility,uid,pushToast]);
+  async function handleToggleVisibility(slug:string){
+    if(!canToggleVisibility||visibilityBusy||!visibilityKnown||typeof visibility[slug]!=='boolean')return;
     const next=!hidden(slug);
     setVisibilityBusy(true);
-    try {
+    try{
       await updateProjectVisibility(slug,next);
-      setVisibility(prev=>({...prev,[slug]:next}));
+      setCatalogSnapshot(prev=>prev?.scope===scope?{scope,items:prev.items.map(p=>p.slug===slug?{...p,hidden:next}:p)}:prev);
       pushToast(next?'Project hidden from students.':'Project visible to students.','success');
-    } catch(error) {
-      pushToast(error instanceof Error ? error.message : 'Could not change visibility.','error');
-    } finally {setVisibilityBusy(false);setVisibilityRefresh(v=>v+1);}
+    }catch(error){pushToast(error instanceof Error?error.message:'Could not change visibility.','error');}
+    finally{setVisibilityBusy(false);setVisibilityRefresh(v=>v+1);}
   }
-
-  const { activeProject, isVirtualProject } = useMemo(() => {
-    if (!activeSlug) return { activeProject: null, isVirtualProject: false };
-    const found = projects.find((p) => p.slug.toLowerCase() === activeSlug.toLowerCase());
-    if (found) return { activeProject: found, isVirtualProject: false };
-    // Allow direct /student/[slug] and /lecturer/[slug] links to work even on a new browser
-    const virtual: ProjectItem = {
-      slug: activeSlug.toLowerCase(),
-      title: activeSlug,
-      description: '',
-      coverUrl: COVER_PRESETS[0].url,
-      createdAt: Date.now(),
-      createdByName: '',
-    };
-    return { activeProject: virtual, isVirtualProject: true };
-  }, [activeSlug, projects]);
+  function openProjectEditor(project:ProjectItem|null){
+    if(!canToggleVisibility){pushToast('Sign in with the lecturer account to manage projects.','error');if(!user)void handleSignIn();return;}
+    if(!visibilityKnown||importing){pushToast('Project catalog is syncing. Please try again.');return;}
+    setEditingProject(project);setProjectModalOpen(true);
+  }
 
   const activeSubmissions = useMemo(() => {
     if (!activeProject) return [];
@@ -301,53 +297,31 @@ function AppContent() {
     }
   }
 
-  // Project CRUD (Lecturer site only)
-  function handleSaveProject(data: {
-    title: string;
-    slug: string;
-    description: string;
-    coverUrl: string;
-  }) {
-    if (editingProject) {
-      const updated = projects.map((p) =>
-        p.slug === editingProject.slug
-          ? { ...p, title: data.title, description: data.description, coverUrl: data.coverUrl }
-          : p,
-      );
-      setProjects(updated);
-      saveProjects(updated);
-      setEditingProject(null);
-      setProjectModalOpen(false);
-      pushToast('Project updated.', 'success');
-    } else {
-      const created: ProjectItem = {
-        slug: data.slug.toLowerCase(),
-        title: data.title,
-        description: data.description,
-        coverUrl: data.coverUrl,
-        createdAt: Date.now(),
-        createdByName: user?.displayName || 'Lecturer',
-      };
-      const updated = [created, ...projects];
-      setProjects(updated);
-      saveProjects(updated);
-      setProjectModalOpen(false);
-      pushToast(`Created "${created.title}" (/classupload/student/${created.slug}).`, 'success');
-    }
+  // All project changes are committed to the server before updating the UI.
+  async function handleSaveProject(data:{title:string;slug:string;description:string;coverUrl:string}){
+    if(!canToggleVisibility||visibilityBusy||!visibilityKnown||importing)return;
+    setVisibilityBusy(true);
+    try{
+      const item:ProjectItem={...data,slug:data.slug.toLowerCase(),createdAt:editingProject?.createdAt??Date.now(),createdByName:editingProject?.createdByName??user?.displayName??'Lecturer'};
+      const saved=await saveServerProject(item,editingProject?'edit':'create');
+      if(!saved)throw Error('Project was not saved.');
+      setCatalogSnapshot(prev=>prev?.scope===scope?{scope,items:[saved,...prev.items.filter(p=>p.slug!==saved.slug)].sort((a,b)=>b.createdAt-a.createdAt)}:prev);
+      setEditingProject(null);setProjectModalOpen(false);
+      pushToast(editingProject?'Project updated.':'Project created.','success');
+    }catch(error){pushToast(error instanceof Error?error.message:'Could not save project.','error');}
+    finally{setVisibilityBusy(false);setVisibilityRefresh(v=>v+1);}
   }
-
-  function handleDeleteProject(slug: string) {
-    const target = slug.toLowerCase();
-    const updated = projects.filter((p) => p.slug.toLowerCase() !== target);
-    setProjects(updated);
-    saveProjects(updated);
-    const updatedComments = comments.filter((c) => c.projectId.toLowerCase() !== target);
-    setComments(updatedComments);
-    saveComments(updatedComments);
-    if (activeSlug && activeSlug.toLowerCase() === target) {
-      navigate('/lecturer');
-    }
-    pushToast('Project deleted.');
+  async function handleDeleteProject(slug:string){
+    if(!canToggleVisibility){pushToast('Lecturer account required.','error');return;}
+    if(visibilityBusy||!visibilityKnown||importing)return;
+    setVisibilityBusy(true);
+    try{
+      await deleteServerProject(slug);
+      setCatalogSnapshot(prev=>prev?.scope===scope?{scope,items:prev.items.filter(p=>p.slug!==slug)}:prev);
+      if(activeSlug===slug)navigate('/lecturer');
+      pushToast('Project removed from the directory. Existing submissions are retained.','success');
+    }catch(error){pushToast(error instanceof Error?error.message:'Could not remove project.','error');}
+    finally{setVisibilityBusy(false);setVisibilityRefresh(v=>v+1);}
   }
 
   // Submission upload & delete
@@ -414,10 +388,7 @@ function AppContent() {
         onNavigate={navigate}
         onOpenNewProject={
           section === 'lecturer'
-            ? () => {
-                setEditingProject(null);
-                setProjectModalOpen(true);
-              }
+            ? () => openProjectEditor(null)
             : undefined
         }
         onSignIn={() => void handleSignIn()}
@@ -427,22 +398,19 @@ function AppContent() {
       <div className="flex-1">
         {route.kind === 'portal' && <PortalPage onNavigate={navigate} />}
 
-        {route.kind === 'lecturer-home' && (
+        {section==='lecturer' && importing && <p className="max-w-[1280px] mx-auto px-5 pt-4 text-sm text-[#52525B]">Syncing existing projects to the server…</p>}
+        {section==='lecturer' && importError && <p className="max-w-[1280px] mx-auto px-5 pt-4 text-sm text-[#991B1B]">Some existing browser projects could not be imported. Refresh on the original lecturer device to retry.</p>}
+        {section!=='portal' && !visibilityKnown && <p className="max-w-[1280px] mx-auto px-5 pt-4 text-sm text-[#52525B]">{visibilityError?'Could not connect to the project catalog. Retrying…':'Loading projects from the server…'}</p>}
+        {route.kind === 'lecturer-home' && visibilityKnown && (
           <HomePage
             mode="lecturer"
             projects={projects}
             submissions={allSubmissions}
             comments={comments}
             onNavigate={navigate}
-            onOpenCreateProject={() => {
-              setEditingProject(null);
-              setProjectModalOpen(true);
-            }}
-            onEditProject={(proj) => {
-              setEditingProject(proj);
-              setProjectModalOpen(true);
-            }}
-            onDeleteProject={handleDeleteProject}
+            onOpenCreateProject={() => openProjectEditor(null)}
+            onEditProject={openProjectEditor}
+            onDeleteProject={(slug)=>void handleDeleteProject(slug)}
             visibility={visibility}
             visibilityDisabled={!canToggleVisibility || !visibilityKnown || visibilityBusy}
             onToggleVisibility={(slug) => void handleToggleVisibility(slug)}
@@ -450,7 +418,7 @@ function AppContent() {
           />
         )}
 
-        {route.kind === 'student-home' && (
+        {route.kind === 'student-home' && visibilityKnown && (
           <HomePage
             mode="student"
             projects={studentProjects}
@@ -464,6 +432,7 @@ function AppContent() {
           />
         )}
 
+        {route.kind==='lecturer-project' && visibilityKnown && !activeProject && <main className="max-w-[1280px] mx-auto px-5 py-24 text-center"><h1 className="text-xl font-semibold">Project unavailable</h1><button type="button" onClick={()=>navigate('/lecturer')} className="mt-4 px-4 py-2 bg-[#111113] text-white rounded-lg">All Projects</button></main>}
         {route.kind === 'lecturer-project' && activeProject && (
           <ProjectDetailPage
             mode="lecturer"
@@ -477,10 +446,7 @@ function AppContent() {
             hiddenFromStudents={hidden(activeProject.slug)}
             visibilityDisabled={!canToggleVisibility || !visibilityKnown || visibilityBusy}
             onToggleVisibility={() => void handleToggleVisibility(activeProject.slug)}
-            onEditProject={() => {
-              setEditingProject(activeProject);
-              setProjectModalOpen(true);
-            }}
+            onEditProject={() => openProjectEditor(activeProject)}
             onCopyStudentLink={() => void handleCopyStudentLink(activeProject.slug)}
             onRequestSignIn={() => void handleSignIn()}
             onUploaded={handleUploaded}
@@ -573,7 +539,8 @@ function AppContent() {
             setProjectModalOpen(false);
             setEditingProject(null);
           }}
-          onSubmit={handleSaveProject}
+          saving={visibilityBusy}
+          onSubmit={(data)=>void handleSaveProject(data)}
         />
       )}
 
