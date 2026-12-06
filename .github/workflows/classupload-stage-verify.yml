@@ -1,0 +1,31 @@
+name: classupload staging build only
+on:
+  push:
+    branches: ['feature/classupload-20261206']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: classupload
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --legacy-peer-deps --no-audit --no-fund
+      - run: npm test
+      - run: npm run lint
+      - run: npm run build
+      - run: |
+          test -f dist/index.html
+          tar -czf ../classupload-build.tar.gz dist package-lock.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: classupload-verified-build
+          path: classupload-build.tar.gz
+          if-no-files-found: error
+          retention-days: 3
