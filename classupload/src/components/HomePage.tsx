@@ -3,6 +3,7 @@ import { ArrowRight, Check, Copy, Maximize2, Pencil, Plus, Trash2 } from 'lucide
 import type { CommentItem, MediaSubmission, ProjectItem } from '../types';
 import { sanitizeSlug } from '../lib/classroomStore';
 import { ResilientImage } from './MediaFrame';
+import { ProjectVisibilityToggle } from './ProjectVisibilityToggle';
 
 interface HomePageProps {
   mode: 'lecturer' | 'student';
@@ -13,6 +14,9 @@ interface HomePageProps {
   onOpenCreateProject: () => void;
   onEditProject: (project: ProjectItem) => void;
   onDeleteProject: (slug: string) => void;
+  visibility?: Record<string, boolean>;
+  visibilityDisabled?: boolean;
+  onToggleVisibility?: (slug: string) => void;
   onCopyStudentLink: (slug: string) => void;
 }
 
@@ -25,6 +29,9 @@ export function HomePage({
   onOpenCreateProject,
   onEditProject,
   onDeleteProject,
+  visibility = {},
+  visibilityDisabled = true,
+  onToggleVisibility,
   onCopyStudentLink,
 }: HomePageProps) {
   const [confirmDeleteSlug, setConfirmDeleteSlug] = useState<string | null>(null);
@@ -221,6 +228,7 @@ export function HomePage({
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
+                            {onToggleVisibility && <ProjectVisibilityToggle compact hidden={visibility[project.slug.toLowerCase()] === true} disabled={visibilityDisabled || typeof visibility[project.slug.toLowerCase()] !== 'boolean'} onToggle={() => onToggleVisibility(project.slug)} />}
                             <button
                               type="button"
                               onClick={() =>
@@ -249,6 +257,7 @@ export function HomePage({
                         </h2>
                       </a>
 
+                      {isLecturer && visibility[project.slug.toLowerCase()] === true && <p className="text-xs font-medium text-[#92400E]">Hidden from students</p>}
                       {project.description && (
                         <p className="text-sm text-[#52525B] leading-relaxed line-clamp-2">
                           {project.description}

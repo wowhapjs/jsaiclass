@@ -28,7 +28,7 @@ import {
   signOutUser,
   subscribeAuth,
 } from './lib/firebase';
-import { deleteServerMediaUpload, subscribeServerMediaUploads, clearMediaSession } from './lib/serverMedia';
+import { deleteServerMediaUpload, subscribeServerMediaUploads, clearMediaSession, readProjectVisibility, updateProjectVisibility } from './lib/serverMedia';
 const BASE = '/classupload';
 const stripBase = (path: string) => path === BASE || path === BASE + '/' ? '/' : path.startsWith(BASE + '/') ? path.slice(BASE.length) : path;
 
@@ -190,6 +190,50 @@ function AppContent() {
 
   const activeSlug =
     route.kind === 'lecturer-project' || route.kind === 'student-project' ? route.slug : null;
+
+  // Visibility is shared on the class server; legacy project metadata stays local.
+  const [visibility, setVisibility] = useState<Record<string, boolean>>({});
+  const [visibilityReady, setVisibilityReady] = useState(false);
+  const [visibilityError, setVisibilityError] = useState(false);
+  const [visibilityBusy, setVisibilityBusy] = useState(false);
+  const [visibilityRefresh, setVisibilityRefresh] = useState(0);
+  const canToggleVisibility = !!user?.emailVerified && user.email.toLowerCase() === 'wowhapjs4@gmail.com';
+  const visibilityKey = useMemo(() => [...new Set([...projects.map(p=>p.slug.toLowerCase()), ...(activeSlug ? [activeSlug] : [])])].sort().join(','), [projects,activeSlug]);
+  const [checkedKey,setCheckedKey] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const states=await readProjectVisibility(visibilityKey ? visibilityKey.split(',') : []);
+        if(active) { setVisibility(states);setVisibilityReady(true);setVisibilityError(false);setCheckedKey(visibilityKey); }
+      } catch {
+        if(active) { setVisibilityReady(false);setVisibilityError(true); }
+      } finally {
+        if(active) timer=setTimeout(poll,5000);
+      }
+    };
+    if (!visibilityBusy) void poll();
+    return () => {active=false;clearTimeout(timer);};
+  }, [visibilityKey,visibilityRefresh,visibilityBusy]);
+  const visibilityKnown = visibilityReady && checkedKey === visibilityKey;
+  const hidden = (slug: string) => visibility[slug.toLowerCase()] === true;
+  const studentProjectAvailable = !!activeSlug && visibilityKnown && visibility[activeSlug] === false;
+  const studentProjects = visibilityKnown ? projects.filter(p=>visibility[p.slug.toLowerCase()]===false) : [];
+  const studentSubmissions = visibilityKnown ? allSubmissions.filter(s=>visibility[s.projectId.toLowerCase()]===false) : [];
+  const studentComments = visibilityKnown ? comments.filter(c=>visibility[c.projectId.toLowerCase()]===false) : [];
+  async function handleToggleVisibility(slug: string) {
+    if(!canToggleVisibility || visibilityBusy || !visibilityKnown || typeof visibility[slug]!=='boolean') return;
+    const next=!hidden(slug);
+    setVisibilityBusy(true);
+    try {
+      await updateProjectVisibility(slug,next);
+      setVisibility(prev=>({...prev,[slug]:next}));
+      pushToast(next?'Project hidden from students.':'Project visible to students.','success');
+    } catch(error) {
+      pushToast(error instanceof Error ? error.message : 'Could not change visibility.','error');
+    } finally {setVisibilityBusy(false);setVisibilityRefresh(v=>v+1);}
+  }
 
   const { activeProject, isVirtualProject } = useMemo(() => {
     if (!activeSlug) return { activeProject: null, isVirtualProject: false };
@@ -399,6 +443,9 @@ function AppContent() {
               setProjectModalOpen(true);
             }}
             onDeleteProject={handleDeleteProject}
+            visibility={visibility}
+            visibilityDisabled={!canToggleVisibility || !visibilityKnown || visibilityBusy}
+            onToggleVisibility={(slug) => void handleToggleVisibility(slug)}
             onCopyStudentLink={(slug) => void handleCopyStudentLink(slug)}
           />
         )}
@@ -406,9 +453,9 @@ function AppContent() {
         {route.kind === 'student-home' && (
           <HomePage
             mode="student"
-            projects={projects}
-            submissions={allSubmissions}
-            comments={comments}
+            projects={studentProjects}
+            submissions={studentSubmissions}
+            comments={studentComments}
             onNavigate={navigate}
             onOpenCreateProject={() => {}}
             onEditProject={() => {}}
@@ -427,6 +474,9 @@ function AppContent() {
             user={user}
             serverLoading={serverLoading}
             onBack={() => navigate('/lecturer')}
+            hiddenFromStudents={hidden(activeProject.slug)}
+            visibilityDisabled={!canToggleVisibility || !visibilityKnown || visibilityBusy}
+            onToggleVisibility={() => void handleToggleVisibility(activeProject.slug)}
             onEditProject={() => {
               setEditingProject(activeProject);
               setProjectModalOpen(true);
@@ -443,7 +493,14 @@ function AppContent() {
           />
         )}
 
-        {route.kind === 'student-project' && activeProject && (
+        {route.kind === 'student-project' && !studentProjectAvailable && (
+          <main className="max-w-[1280px] mx-auto px-5 py-24 text-center space-y-4">
+            <h1 className="font-display text-2xl font-semibold">{visibilityKnown ? 'Project unavailable' : visibilityError ? 'Could not check project availability' : 'Checking project availability…'}</h1>
+            <p className="text-sm text-[#52525B]">{visibilityKnown ? 'This project is not currently open to students.' : 'Please refresh or try again shortly.'}</p>
+            <button type="button" onClick={() => navigate('/student')} className="px-4 py-2 text-sm rounded-lg bg-[#111113] text-white">All Projects</button>
+          </main>
+        )}
+        {route.kind === 'student-project' && activeProject && studentProjectAvailable && (
           <ProjectDetailPage
             mode="student"
             project={activeProject}
@@ -521,7 +578,7 @@ function AppContent() {
       )}
 
       {/* Fullscreen Cinema Screening Viewer */}
-      {cinemaState.open && activeProject && activeSubmissions.length > 0 && (
+      {cinemaState.open && activeProject && activeSubmissions.length > 0 && (section !== 'student' || studentProjectAvailable) && (
         <FullscreenCinemaViewer
           submissions={activeSubmissions}
           initialIndex={cinemaState.initialIndex}

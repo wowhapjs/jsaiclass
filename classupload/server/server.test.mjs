@@ -22,7 +22,7 @@ test('auth, upload, content validation, persistence, range, ownership and soft-d
   await fs.copyFile(path.join(here,'server.mjs'),path.join(root,'server/server.mjs'));await fs.copyFile(path.join(here,'../firebase-applet-config.json'),path.join(root,'firebase-applet-config.json'));
   await fs.writeFile(path.join(root,'mock.mjs'),`const actual=globalThis.fetch; globalThis.fetch=(url,opts)=>String(url).startsWith('https://www.googleapis.com/robot/v1/metadata/x509/')?Promise.resolve(new Response(JSON.stringify({fixture:${JSON.stringify(pub)}}),{headers:{'cache-control':'max-age=300'}})):actual(url,opts);`);
   const listener=net.createServer();await new Promise(r=>listener.listen(0,'127.0.0.1',r));const port=listener.address().port;await new Promise(r=>listener.close(r));const origin=`http://127.0.0.1:${port}/classupload`;
-  const start=async()=>{child=spawn(process.execPath,['--import',path.join(root,'mock.mjs'),path.join(root,'server/server.mjs')],{env:{...process.env,PORT:String(port),CLASSUPLOAD_DATA:path.join(root,'data')},stdio:'inherit'});for(let i=0;i<50;i++){try{if((await fetch(origin+'/health')).ok)return;}catch{}await delay(100);}throw Error('Server did not become healthy');};
+  const start=async()=>{child=spawn(process.execPath,['--import',path.join(root,'mock.mjs'),path.join(root,'server/server.mjs')],{env:{...process.env,PORT:String(port),CLASSUPLOAD_DATA:path.join(root,'data'),CLASSUPLOAD_LECTURER_EMAIL:'lecturer@example.test'},stdio:'inherit'});for(let i=0;i<50;i++){try{if((await fetch(origin+'/health')).ok)return;}catch{}await delay(100);}throw Error('Server did not become healthy');};
   const stop=async()=>{if(child&&child.exitCode===null){const p=new Promise(r=>child.once('exit',r));child.kill();await p;}child=null;};
   await start();
   const owner=makeToken('owner'),other=makeToken('other');const headers=t=>({Authorization:'Bearer '+t});const api=(route,init)=>fetch(origin+'/api'+route,init);
@@ -41,7 +41,26 @@ test('auth, upload, content validation, persistence, range, ownership and soft-d
   assert.equal((await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`)).status,401);
   const range=await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`,{headers:{Cookie:c,Range:'bytes=0-7'}});assert.equal(range.status,206);assert.deepEqual(Buffer.from(await range.arrayBuffer()),png.subarray(0,8));
   assert.equal((await api('/uploads/'+item.id,{method:'DELETE',headers:headers(other)})).status,403);
-  await stop();await start();assert.equal((await (await api('/uploads',{headers:headers(owner)})).json()).length,1);
+  const lecturer=makeToken('lecturer');
+  const visibility=()=>api('/project-visibility?slug=demo');
+  const toggle=(token,hidden)=>api('/project-visibility/demo?hidden='+hidden,{method:'PUT',headers:headers(token)});
+  assert.deepEqual(await (await visibility()).json(),{demo:false});
+  assert.equal((await toggle(other,true)).status,403);
+  assert.equal((await api('/project-visibility/demo?hidden=true',{method:'PUT'})).status,401);
+  assert.equal((await toggle(lecturer,true)).status,200);
+  assert.deepEqual(await (await visibility()).json(),{demo:true});
+  assert.equal((await (await api('/uploads',{headers:headers(owner)})).json()).length,0);
+  assert.equal((await upload(png)).status,404);
+  assert.equal((await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`,{headers:{Cookie:c}})).status,404);
+  assert.equal((await api('/uploads/'+item.id,{method:'DELETE',headers:headers(owner)})).status,404);
+  const lecturerList=await api('/uploads',{headers:headers(lecturer)});assert.equal((await lecturerList.json()).length,1);
+  const lecturerCookie=lecturerList.headers.get('set-cookie').split(';')[0];
+  assert.equal((await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`,{headers:{Cookie:lecturerCookie,Range:'bytes=0-7'}})).status,206);
+  await stop();await start();
+  assert.deepEqual(await (await visibility()).json(),{demo:true});
+  assert.equal((await toggle(lecturer,false)).status,200);
+  assert.deepEqual(await (await visibility()).json(),{demo:false});
+  assert.equal((await (await api('/uploads',{headers:headers(owner)})).json()).length,1);
   assert.equal((await api('/uploads/'+item.id,{method:'DELETE',headers:headers(owner)})).status,200);assert.equal((await (await api('/uploads',{headers:headers(owner)})).json()).length,0);assert.deepEqual(await fs.readFile(path.join(root,'data/trash',item.id,'media')),png);
   await stop();
  }finally{if(child&&child.exitCode===null){const done=new Promise(r=>child.once('exit',r));child.kill();await done;}await fs.rm(root,{recursive:true,force:true});}

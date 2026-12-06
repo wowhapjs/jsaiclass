@@ -19,6 +19,7 @@ import { GoogleBadgeAvatar, GoogleLogoSvg } from './GoogleBadgeAvatar';
 import { ResilientImage } from './MediaFrame';
 import { UploadPanel } from './UploadPanel';
 import { CommentThread } from './CommentThread';
+import { ProjectVisibilityToggle } from './ProjectVisibilityToggle';
 
 type MediaFilter = 'all' | 'video' | 'image';
 type SortKey = 'newest' | 'oldest' | 'comments' | 'author';
@@ -33,6 +34,9 @@ interface ProjectDetailPageProps {
   serverLoading: boolean;
   onBack: () => void;
   onEditProject?: () => void;
+  hiddenFromStudents?: boolean;
+  visibilityDisabled?: boolean;
+  onToggleVisibility?: () => void;
   onCopyStudentLink?: () => void;
   onRequestSignIn: () => void;
   onUploaded: (submission: MediaSubmission) => void;
@@ -57,6 +61,9 @@ export function ProjectDetailPage({
   serverLoading,
   onBack,
   onEditProject,
+  hiddenFromStudents = false,
+  visibilityDisabled = true,
+  onToggleVisibility,
   onCopyStudentLink,
   onRequestSignIn,
   onUploaded,
@@ -133,15 +140,16 @@ export function ProjectDetailPage({
           All Projects
         </button>
 
-        {isLecturer && onEditProject && !isVirtualProject && (
-          <button
-            type="button"
-            onClick={onEditProject}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#52525B] hover:text-[#111113] px-3 py-1.5 rounded-lg hover:bg-[#EFEFEC] transition-colors whitespace-nowrap"
-          >
-            <Pencil className="w-3.5 h-3.5" />
-            Edit Project
-          </button>
+        {isLecturer && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {onEditProject && !isVirtualProject && (
+              <button type="button" onClick={onEditProject}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#52525B] hover:text-[#111113] px-3 py-1.5 rounded-lg hover:bg-[#EFEFEC] transition-colors whitespace-nowrap">
+                <Pencil className="w-3.5 h-3.5" /> Edit Project
+              </button>
+            )}
+            {onToggleVisibility && <ProjectVisibilityToggle hidden={hiddenFromStudents} disabled={visibilityDisabled} onToggle={onToggleVisibility} />}
+          </div>
         )}
       </div>
 

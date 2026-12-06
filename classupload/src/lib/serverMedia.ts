@@ -61,3 +61,23 @@ export function subscribeServerMediaUploads(onData: (items: MediaSubmission[])=>
   return () => {active = false; clearTimeout(timer);};
 }
 export async function deleteServerMediaUpload(item: MediaSubmission) { await request('/uploads/' + encodeURIComponent(item.id), {method:'DELETE'}); }
+
+export async function readProjectVisibility(slugs: string[]): Promise<Record<string, boolean>> {
+  const unique = [...new Set(slugs.map(s=>s.toLowerCase()))];
+  const results: Record<string, boolean> = Object.create(null);
+  for (let i=0;i<unique.length;i+=100) {
+    const batch=unique.slice(i,i+100);
+    const params=new URLSearchParams(batch.map(s=>['slug',s]));
+    const response=await fetch(API+'/project-visibility?'+params,{cache:'no-store',credentials:'same-origin'});
+    if (!response.ok) throw new Error('Could not check project visibility.');
+    const data=await response.json();
+    for(const slug of batch) {
+      if(typeof data[slug]!=='boolean') throw new Error('Invalid visibility response.');
+      results[slug]=data[slug];
+    }
+  }
+  return results;
+}
+export async function updateProjectVisibility(slug: string, hidden: boolean) {
+  await request('/project-visibility/'+encodeURIComponent(slug)+'?hidden='+hidden,{method:'PUT'});
+}
