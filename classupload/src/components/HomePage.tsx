@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Check, Copy, Maximize2, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { CommentItem, MediaSubmission, ProjectItem } from '../types';
 import { sanitizeSlug } from '../lib/classroomStore';
 import { ResilientImage } from './MediaFrame';
+import { Film } from 'lucide-react';
 import { ProjectVisibilityToggle } from './ProjectVisibilityToggle';
 
 interface HomePageProps {
@@ -188,13 +189,7 @@ export function HomePage({
                     }}
                     className="relative block w-full aspect-[16/10] overflow-hidden bg-[#111114]"
                   >
-                    <ResilientImage
-                      src={project.coverUrl}
-                      alt={project.title}
-                      title={project.title}
-                      dark
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-                    />
+                    <ProjectCover project={project} />
                   </a>
 
                   <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-5">
@@ -340,4 +335,18 @@ export function HomePage({
       </section>
     </main>
   );
+}
+
+// Server-selected, size-limited image/video frame. Preserve the configured cover
+// when there is no submission or when a preview cannot be decoded.
+function ProjectCover({project}:{project:ProjectItem}) {
+  const [failedUrl,setFailedUrl]=useState<string|null>(null);
+  useEffect(()=>{if(!failedUrl)return;const timer=setTimeout(()=>setFailedUrl(null),10000);return()=>clearTimeout(timer);},[failedUrl]);
+  const thumbnail=project.thumbnailUrl && failedUrl!==project.thumbnailUrl ? project.thumbnailUrl : null;
+  const cls='w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]';
+  return <>
+    {thumbnail ? <img key={thumbnail} src={thumbnail} alt={project.title+' submission preview'} loading="lazy" decoding="async" referrerPolicy="no-referrer" className={cls} onError={()=>setFailedUrl(thumbnail)} /> :
+      <ResilientImage key={project.coverUrl} src={project.coverUrl} alt={project.title} title={project.title} dark className={cls} />}
+    {thumbnail && project.thumbnailMediaType==='video' && <span className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-md bg-black/70 text-white px-2 py-1 text-xs font-medium"><Film className="w-3.5 h-3.5" /> Video</span>}
+  </>;
 }

@@ -19,6 +19,8 @@ export interface ProjectItem {
   createdAt: number;
   createdByName: string;
   hidden?: boolean;
+  thumbnailUrl?: string | null;
+  thumbnailMediaType?: MediaType | null;
 }
 
 export interface MediaSubmission {

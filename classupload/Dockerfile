@@ -1,4 +1,5 @@
 FROM node:22-alpine
+RUN apk add --no-cache ffmpeg
 WORKDIR /app
 COPY dist ./dist
 COPY server/server.mjs ./server/server.mjs

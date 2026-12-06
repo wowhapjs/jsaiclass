@@ -1,4 +1,7 @@
 import http from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+const runFile=promisify(execFile);
 import { createVerify, randomUUID } from 'node:crypto';
 import { promises as fs, constants, createReadStream, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
@@ -56,9 +59,18 @@ const isLecturer = user => !!user && !!process.env.CLASSUPLOAD_LECTURER_EMAIL &&
 const projects=new Map();
 const hiddenSlugs=new Set();
 const listeners=new Set();
+const submissionIndex=new Map();
+const previews=new Map();
+const previewQueue=new Set();
+let previewWorker=false;
 const covers=['project_kinetic_city_1796578120224.jpg','project_botanical_motion_1796578120916.jpg','project_paper_architecture_1796578121395.jpg','hero_ai_cinema_studio_1796578118310.jpg'].map(n=>base+'/src/assets/images/'+n);
 const projectPath=slug=>path.join(projectsDir,slug+'.json');
-const publicProject=p=>({slug:p.slug,title:p.title,description:p.description,coverUrl:p.coverUrl,createdAt:p.createdAt,createdByName:p.createdByName,hidden:hiddenSlugs.has(p.slug)});
+const publicProject=p=>{
+  const preview=previews.get(p.slug);
+  return {slug:p.slug,title:p.title,description:p.description,coverUrl:p.coverUrl,createdAt:p.createdAt,createdByName:p.createdByName,hidden:hiddenSlugs.has(p.slug),
+    thumbnailUrl:preview?.ready?`${base}/api/project-thumbnail/${p.slug}/${preview.id}`:null,
+    thumbnailMediaType:preview?.mediaType??null};
+};
 const fallbackProject=(slug,createdAt=Date.now())=>({slug,title:slug,description:'',coverUrl:covers[0],createdAt,createdByName:'Lecturer',legacy:true});
 let mutation=Promise.resolve();
 function serialize(fn){const next=mutation.then(fn);mutation=next.catch(()=>{});return next;}
@@ -112,13 +124,91 @@ async function saveCatalogProject(slug,body,mode,user){
   const p={slug,title:body.title.trim(),description:body.description,coverUrl:covers.includes(body.coverUrl)?body.coverUrl:covers[0],createdAt,createdByName:mode==='edit'?old.createdByName:mode==='import'&&typeof body.createdByName==='string'?body.createdByName.slice(0,120):user.name};
   await persistProject(p);broadcast();return publicProject(p);
 }
+// Only one bounded FFmpeg process runs at a time. Derived JPEGs contain no source metadata.
+const inputFormats={'image/jpeg':'jpeg_pipe','image/png':'png_pipe','image/webp':'webp_pipe','image/gif':'gif','video/mp4':'mov','video/quicktime':'mov','video/webm':'matroska'};
+const thumbFile=id=>path.join(uploads,id,'thumbnail-v1.jpg');
+function latestSubmission(slug){
+  let newest=null;
+  for(const item of submissionIndex.values()){
+    if(item.projectId!==slug||!Object.hasOwn(inputFormats,item.mimeType))continue;
+    if(!newest||item.createdAt>newest.createdAt||(item.createdAt===newest.createdAt&&item.id>newest.id))newest=item;
+  }
+  return newest;
+}
+async function hasThumbnail(id){
+  try{const st=await fs.stat(thumbFile(id));return st.isFile()&&st.size>0&&st.size<=512*1024;}
+  catch(e){if(e.code==='ENOENT')return false;throw e;}
+}
+async function generateThumbnail(item){
+  if(await hasThumbnail(item.id))return true;
+  const scratch=path.join(temp,randomUUID()+'.jpg');
+  try{
+    const fmt=inputFormats[item.mimeType];
+    if(!fmt)return false;
+    const args=['-nostdin','-hide_banner','-loglevel','error','-max_alloc','67108864','-threads','1','-filter_threads','1','-protocol_whitelist','file','-probesize','5000000','-analyzeduration','5000000','-f',fmt,'-i',path.join(uploads,item.id,'media'),'-map','0:v:0','-an','-sn','-dn','-frames:v','1','-vf','scale=640:360:force_original_aspect_ratio=decrease:force_divisible_by=2','-map_metadata','-1','-threads','1','-c:v','mjpeg','-q:v','5','-fs','524288','-f','image2','-update','1',scratch];
+    // No shell, networking or arbitrary format autodetection; time and memory per allocation are bounded.
+    await runFile('ffmpeg',args,{timeout:20000,killSignal:'SIGKILL',maxBuffer:32768});
+    const st=await fs.stat(scratch);
+    if(st.size<4||st.size>512*1024)return false;
+    const header=await fs.open(scratch,'r');
+    try{const b=Buffer.alloc(3);await header.read(b);if(!b.equals(Buffer.from([255,216,255])))return false;}finally{await header.close();}
+    if(!submissionIndex.has(item.id))return false;
+    await fs.rename(scratch,thumbFile(item.id));return true;
+  }catch(e){console.warn('classupload thumbnail unavailable:',item.id,e.code||e.name);return false;}
+  finally{await fs.unlink(scratch).catch(()=>{});}
+}
+function refreshPreview(slug){
+  const item=projectExists(slug)?latestSubmission(slug):null;
+  const prev=previews.get(slug);
+  if(!item){if(prev){previews.delete(slug);broadcast();}return;}
+  if(prev?.id===item.id)return;
+  previews.set(slug,{id:item.id,mediaType:item.mediaType,ready:false});
+  previewQueue.add(slug);broadcast();void processPreviews();
+}
+async function processPreviews(){
+  if(previewWorker)return;
+  previewWorker=true;
+  try{
+    while(previewQueue.size){
+      const slug=previewQueue.values().next().value;previewQueue.delete(slug);
+      const selected=previews.get(slug),item=selected&&submissionIndex.get(selected.id);
+      if(!item||selected.ready)continue;
+      const ready=await generateThumbnail(item);
+      if(previews.get(slug)?.id===item.id&&projectExists(slug)){
+        previews.set(slug,{...selected,ready});broadcast();
+      }
+    }
+  }finally{previewWorker=false;if(previewQueue.size)void processPreviews();}
+}
+async function streamThumbnail(req,res,slug,id){
+  if(!safeSlug.test(slug)||!safeId.test(id)||!projectExists(slug))throw fail(404,'Thumbnail not found.');
+  if(hiddenSlugs.has(slug)){
+    const token=cookie(req);
+    if(!token)throw fail(404,'Thumbnail not found.');
+    const user=await verify(token);
+    if(!isLecturer(user))throw fail(404,'Thumbnail not found.');
+  }
+  // Public projects expose ONLY their current derived preview, never full original media.
+  const selected=previews.get(slug);
+  if(!selected?.ready||selected.id!==id||!submissionIndex.has(id))throw fail(404,'Thumbnail not found.');
+  const file=thumbFile(id);let st;
+  try{st=await fs.stat(file);}catch(e){if(e.code==='ENOENT')throw fail(404,'Thumbnail not found.');throw e;}
+  if(!st.isFile()||st.size>512*1024)throw fail(404,'Thumbnail not found.');
+  res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':st.size,'Cache-Control':'private, no-store','Content-Disposition':'inline'});
+  if(req.method==='HEAD')return res.end();
+  await pipeline(createReadStream(file),res);
+}
 async function initializeCatalog(){
   for(const slug of await fs.readdir(visibilityDir)){if(safeSlug.test(slug))hiddenSlugs.add(slug);}
   for(const name of await fs.readdir(projectsDir)){if(!/^[a-z0-9]{1,64}\.json$/.test(name))continue;const p=JSON.parse(await fs.readFile(path.join(projectsDir,name),'utf8'));if(p.slug!==name.slice(0,-5))throw Error('Invalid project registry file');projects.set(p.slug,p);}
   const legacy=new Map();
-  for(const item of await listItems()){if(safeSlug.test(item.projectId)&&!projects.has(item.projectId)){const earlier=legacy.get(item.projectId);legacy.set(item.projectId,Math.min(earlier??item.createdAt,item.createdAt));}}
+  for(const item of await listItems()){
+    if(safeId.test(item.id)&&safeSlug.test(item.projectId))submissionIndex.set(item.id,item);
+    if(safeSlug.test(item.projectId)&&!projects.has(item.projectId)){const earlier=legacy.get(item.projectId);legacy.set(item.projectId,Math.min(earlier??item.createdAt,item.createdAt));}
+  }
   for(const slug of hiddenSlugs)if(!projects.has(slug)&&!legacy.has(slug))legacy.set(slug,Date.now());
   for(const [slug,createdAt] of legacy)await persistProject(fallbackProject(slug,createdAt));
+  for(const slug of projects.keys())refreshPreview(slug);
 }
 async function readItem(id){if(!safeId.test(id))throw fail(404,'Submission not found.');try{return JSON.parse(await fs.readFile(path.join(uploads,id,'meta.json'),'utf8'));}catch(e){if(e.code==='ENOENT')throw fail(404,'Submission not found.');throw e;}}
 async function listItems(){const dirs=await fs.readdir(uploads,{withFileTypes:true});const all=await Promise.all(dirs.filter(d=>d.isDirectory()&&safeId.test(d.name)).map(d=>readItem(d.name).catch(e=>{if(e.code===404)return null;throw e;})));return all.filter(Boolean).sort((a,b)=>b.createdAt-a.createdAt);}
@@ -151,7 +241,7 @@ async function upload(req,res,user){
   const item={id,projectId:m.projectId,title:m.title.trim(),description:m.description,mediaType:fmt[0],mediaUrl:`${base}/api/media/${id}`,fileName:m.fileName,mimeType:mime,fileSize:count,uploaderUid:user.uid,uploaderName:user.name,uploaderPhotoUrl:user.photo,createdAt:Date.now(),source:'server'};
   await fs.writeFile(path.join(working,'meta.json'),JSON.stringify(item),{mode:0o600,flag:'wx'});
   await assertVisible(m.projectId,user);
-  await fs.rename(working,path.join(uploads,id));json(res,201,item);
+  await fs.rename(working,path.join(uploads,id));submissionIndex.set(id,item);refreshPreview(item.projectId);broadcast();json(res,201,item);
  }finally{activeUploads--;reservedBytes-=size;await fs.rm(working,{recursive:true,force:true}).catch(()=>{});}
 }
 async function streamMedia(req,res,id,user){
@@ -182,6 +272,11 @@ const server=http.createServer(async(req,res)=>{
   const route=pathname.slice((base+'/api').length);
   if(req.headers['sec-fetch-site']==='cross-site')throw fail(403,'Cross-site request denied.');
   if(route==='/session'&&req.method==='DELETE'){res.setHeader('Set-Cookie',`${cookieName}=; ${cookieAttrs}; Max-Age=0`);return json(res,200,{ok:true});}
+  if(route.startsWith('/project-thumbnail/')&&['GET','HEAD'].includes(req.method)){
+    const parts=route.slice('/project-thumbnail/'.length).split('/');
+    if(parts.length!==2)throw fail(404,'Thumbnail not found.');
+    return await streamThumbnail(req,res,parts[0],parts[1]);
+  }
   if(route==='/project-events'&&req.method==='GET')return streamCatalog(req,res);
   if(route==='/projects'&&req.method==='GET'&&url.searchParams.get('scope')!=='lecturer')return json(res,200,catalog(false));
   if(route==='/project-visibility'&&req.method==='GET'){
@@ -205,7 +300,7 @@ const server=http.createServer(async(req,res)=>{
     }
     return await serialize(async()=>{
       const old=projects.get(slug);if(!old||old.deleted)throw fail(404,'Project not found.');
-      await persistProject({...old,legacy:false,deleted:true});broadcast();return json(res,200,{ok:true});
+      await persistProject({...old,legacy:false,deleted:true});refreshPreview(slug);broadcast();return json(res,200,{ok:true});
     });
   }
   if(route.startsWith('/project-visibility/')&&req.method==='PUT'){
@@ -221,7 +316,7 @@ const server=http.createServer(async(req,res)=>{
     await assertVisible(item.projectId,user);
     // Preserve original lecturer account and owner rule; verified token claims only.
     if(user.uid!==item.uploaderUid&&user.email!==process.env.CLASSUPLOAD_LECTURER_EMAIL)throw fail(403,'Only the uploader or lecturer can remove this submission.');
-    await fs.rename(path.join(uploads,id),path.join(trash,id));return json(res,200,{ok:true});
+    await fs.rename(path.join(uploads,id),path.join(trash,id));submissionIndex.delete(id);refreshPreview(item.projectId);broadcast();return json(res,200,{ok:true});
   }
   throw fail(404,'Not found.');
  }catch(e){if(res.headersSent){res.destroy();return;}const status=typeof e.code==='number'?e.code:500;if(status===500)console.error('classupload request failed:',e.code||e.name);json(res,status,status===500?{error:'Server error.'}:{error:e.message});}
