@@ -75,6 +75,31 @@ test('auth, upload, content validation, persistence, range, ownership and soft-d
   const videoPreview=await waitPreview(p=>p.thumbnailUrl?.endsWith(video.id));
   assert.equal(videoPreview.thumbnailMediaType,'video');
   assert.equal((await fetch(origin.replace('/classupload','')+videoPreview.thumbnailUrl)).status,200);
+  // Verify all originals, numbering for the same student, and format-specific extensions.
+  const allReady=await api('/project-archives/demo',{method:'POST',headers:headers(lecturer)});
+  assert.equal(allReady.status,200);assert.equal((await allReady.json()).count,2);
+  const allZip=await api('/project-archives/demo',{headers:{Cookie:allReady.headers.get('set-cookie').split(';')[0]}});
+  assert.equal(allZip.status,200);
+  const allBytes=Buffer.from(await allZip.arrayBuffer()),end=allBytes.length-22;
+  assert.equal(allBytes.readUInt32LE(end),0x06054b50);assert.equal(allBytes.readUInt16LE(end+10),2);
+  let cursor=allBytes.readUInt32LE(end+16);
+  const unpacked=new Map();
+  for(let i=0;i<2;i++){
+    assert.equal(allBytes.readUInt32LE(cursor),0x02014b50);
+    const nameLen=allBytes.readUInt16LE(cursor+28),extra=allBytes.readUInt16LE(cursor+30),comment=allBytes.readUInt16LE(cursor+32);
+    const name=allBytes.subarray(cursor+46,cursor+46+nameLen).toString('utf8');
+    const loc=allBytes.readUInt32LE(cursor+42),size=allBytes.readUInt32LE(cursor+20);
+    const data=loc+30+allBytes.readUInt16LE(loc+26)+allBytes.readUInt16LE(loc+28);
+    unpacked.set(name,inflateRawSync(allBytes.subarray(data,data+size)));
+    cursor+=46+nameLen+extra+comment;
+  }
+  assert.deepEqual(unpacked.get('Edited title_owner@example.test_01.png'),png);
+  assert.deepEqual(unpacked.get('Edited title_owner@example.test_02.mp4'),await fs.readFile(videoPath));
+  // Optionally validate against the system's independent ZIP reader.
+  if(process.env.CLASSUPLOAD_TEST_UNZIP==='1'){
+    const archive=path.join(root,'all.zip');await fs.writeFile(archive,allBytes);
+    execFileSync('unzip',['-t',archive]);
+  }
   assert.equal((await fetch(origin.replace('/classupload','')+imagePreview.thumbnailUrl)).status,404);
   assert.equal((await api('/uploads/'+video.id,{method:'DELETE',headers:headers(owner)})).status,200);
   await waitPreview(p=>p.thumbnailUrl?.endsWith(item.id));
