@@ -6,6 +6,8 @@ import { createVerify, randomUUID } from 'node:crypto';
 import { promises as fs, constants, createReadStream, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
+import { createDeflateRaw } from 'node:zlib';
+import { once } from 'node:events';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -240,9 +242,109 @@ async function upload(req,res,user){
   if(count!==size||!validSignature(mime,head))throw fail(415,'File content does not match the selected media format.');
   const item={id,projectId:m.projectId,title:m.title.trim(),description:m.description,mediaType:fmt[0],mediaUrl:`${base}/api/media/${id}`,fileName:m.fileName,mimeType:mime,fileSize:count,uploaderUid:user.uid,uploaderName:user.name,uploaderPhotoUrl:user.photo,createdAt:Date.now(),source:'server'};
   await fs.writeFile(path.join(working,'meta.json'),JSON.stringify(item),{mode:0o600,flag:'wx'});
-  await assertVisible(m.projectId,user);
-  await fs.rename(working,path.join(uploads,id));submissionIndex.set(id,item);refreshPreview(item.projectId);broadcast();json(res,201,item);
+  await serialize(async()=>{await assertVisible(m.projectId,user);await fs.rename(working,path.join(uploads,id));submissionIndex.set(id,item);refreshPreview(item.projectId);broadcast();});json(res,201,item);
  }finally{activeUploads--;reservedBytes-=size;await fs.rm(working,{recursive:true,force:true}).catch(()=>{});}
+}
+// Relocate metadata atomically, retaining the original media ID, author and timestamps.
+async function moveSubmission(id,from,to){
+  if(!safeId.test(id)||!safeSlug.test(from)||!safeSlug.test(to)||from===to)throw fail(400,'Choose a different valid project.');
+  if(!projectExists(to)||!projectExists(from))throw fail(404,'Project not found.');
+  const item=await readItem(id);
+  if(item.projectId!==from)throw fail(409,'This submission has already moved. Refresh and try again.');
+  const moved={...item,projectId:to};
+  const scratch=path.join(uploads,id,'.'+randomUUID()+'.tmp');
+  try{await fs.writeFile(scratch,JSON.stringify(moved),{flag:'wx',mode:0o600});await fs.rename(scratch,path.join(uploads,id,'meta.json'));}
+  finally{await fs.unlink(scratch).catch(()=>{});}
+  submissionIndex.set(id,moved);
+  refreshPreview(from);refreshPreview(to);broadcast();
+  return moved;
+}
+// Stream a standard UTF-8 ZIP, with ZIP64 central offsets/counts for large classes.
+// Original media bytes are deflated on the fly. No archive is staged on disk.
+const crcTable=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0;});
+const archiveExt={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov'};
+function cleanArchiveName(value,fallback,limit=55){
+  const clean=String(value||'').normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,'_').replace(/\s+/gu,' ').trim().replace(/^[. ]+|[. ]+$/gu,'');
+  let result=Array.from(clean).slice(0,limit).join('').replace(/[. ]+$/u,'')||fallback;
+  if(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(result))result='_'+result;
+  return result;
+}
+function contentDisposition(name){
+  return "attachment; filename=\"project.zip\"; filename*=UTF-8''"+encodeURIComponent(name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
+}
+let activeArchives=0;
+function snapshotArchive(slug){
+  validateSlug(slug);
+  const project=projects.get(slug);
+  if(!project||project.deleted)throw fail(404,'Project not found.');
+  const items=[...submissionIndex.values()].filter(x=>x.projectId===slug).sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
+  if(!items.length)throw fail(409,'There are no files to save.');
+  if(items.length>100000)throw fail(413,'Too many files in this project.');
+  const title=cleanArchiveName(project.title,slug);
+  const counts=new Map();
+  const entries=items.map(item=>{
+    if(!safeId.test(item.id)||!Object.hasOwn(archiveExt,item.mimeType))throw fail(409,'A submission has invalid file metadata.');
+    const name=cleanArchiveName(item.uploaderName,'Student');
+    const key=name.toLocaleLowerCase('en-US');
+    const n=(counts.get(key)||0)+1;counts.set(key,n);
+    const originalExt=path.extname(item.fileName||'').toLowerCase();
+    const ext=item.mimeType==='image/jpeg'&&originalExt==='.jpeg'?'jpeg':archiveExt[item.mimeType];
+    return {id:item.id,name:Buffer.from(title+'_'+name+'_'+String(n).padStart(2,'0')+'.'+ext,'utf8'),createdAt:item.createdAt};
+  });
+  return {filename:title+'.zip',entries};
+}
+async function openArchiveSource(id){
+  // A concurrent soft-delete can move the directory; IDs never change or get reused.
+  try{return await fs.open(path.join(uploads,id,'media'),'r');}
+  catch(e){if(e.code!=='ENOENT')throw e;return await fs.open(path.join(trash,id,'media'),'r');}
+}
+async function streamArchive(req,res,slug){
+  if(activeArchives>=2)throw fail(429,'The server is preparing other ZIP downloads. Try again shortly.');
+  const snapshot=await serialize(()=>snapshotArchive(slug));
+  if(activeArchives>=2)throw fail(429,'The server is preparing other ZIP downloads. Try again shortly.');
+  activeArchives++;
+  let offset=0;
+  const central=[];
+  const abort=new AbortController();
+  const cancel=()=>abort.abort();
+  res.on('close',cancel);
+  const check=()=>{if(abort.signal.aborted||res.destroyed)throw Error('Download disconnected.');};
+  async function write(buf){check();offset+=buf.length;if(!res.write(buf))await once(res,'drain',{signal:abort.signal});}
+  const u16=(b,o,v)=>b.writeUInt16LE(v,o),u32=(b,o,v)=>b.writeUInt32LE(v>>>0,o),u64=(b,o,v)=>b.writeBigUInt64LE(BigInt(v),o);
+  const max32=0xffffffff;
+  try{
+    res.writeHead(200,{'Content-Type':'application/zip','Content-Disposition':contentDisposition(snapshot.filename),'Cache-Control':'private, no-store','X-Accel-Buffering':'no'});
+    for(const entry of snapshot.entries){
+      check();const file=await openArchiveSource(entry.id);
+      try{
+        const size=(await file.stat()).size;
+        if(size>200*MiB||size<1)throw Error('Invalid archive source size.');
+        const start=offset;
+        const d=new Date(entry.createdAt),year=Math.max(1980,Math.min(2107,d.getUTCFullYear()||1980));
+        const date=((year-1980)<<9)|((d.getUTCMonth()+1)<<5)|d.getUTCDate(),time=(d.getUTCHours()<<11)|(d.getUTCMinutes()<<5)|Math.floor(d.getUTCSeconds()/2);
+        const header=Buffer.alloc(30);u32(header,0,0x04034b50);u16(header,4,20);u16(header,6,0x0808);u16(header,8,8);u16(header,10,time);u16(header,12,date);u16(header,26,entry.name.length);
+        await write(header);await write(entry.name);
+        let crc=0xffffffff,raw=0,packed=0;
+        const counter=new Transform({transform(chunk,_,cb){raw+=chunk.length;for(const byte of chunk)crc=crcTable[(crc^byte)&255]^(crc>>>8);cb(null,chunk);}});
+        const deflate=createDeflateRaw({level:1});
+        const consume=async function*(source){for await(const chunk of source){check();packed+=chunk.length;await write(chunk);}};
+        await pipeline(file.createReadStream({autoClose:false}),counter,deflate,consume,{signal:abort.signal});
+        if(raw!==size||packed>=max32)throw Error('Archive source changed.');
+        crc=(crc^0xffffffff)>>>0;
+        const descriptor=Buffer.alloc(16);u32(descriptor,0,0x08074b50);u32(descriptor,4,crc);u32(descriptor,8,packed);u32(descriptor,12,raw);await write(descriptor);
+        const large=start>=max32;
+        const c=Buffer.alloc(46);u32(c,0,0x02014b50);u16(c,4,45);u16(c,6,large?45:20);u16(c,8,0x0808);u16(c,10,8);u16(c,12,time);u16(c,14,date);u32(c,16,crc);u32(c,20,packed);u32(c,24,raw);u16(c,28,entry.name.length);u16(c,30,large?12:0);u32(c,42,large?max32:start);
+        const extra=large?Buffer.alloc(12):Buffer.alloc(0);if(large){u16(extra,0,1);u16(extra,2,8);u64(extra,4,start);}
+        central.push(c,entry.name,extra);
+      }finally{await file.close().catch(()=>{});}
+    }
+    const cdStart=offset;for(const b of central)await write(b);const cdSize=offset-cdStart,count=snapshot.entries.length;
+    if(cdStart>=max32||cdSize>=max32||count>=65535){
+      const at=offset,z=Buffer.alloc(56);u32(z,0,0x06064b50);u64(z,4,44);u16(z,12,45);u16(z,14,45);u64(z,24,count);u64(z,32,count);u64(z,40,cdSize);u64(z,48,cdStart);await write(z);
+      const loc=Buffer.alloc(20);u32(loc,0,0x07064b50);u64(loc,8,at);u32(loc,16,1);await write(loc);
+    }
+    const end=Buffer.alloc(22);u32(end,0,0x06054b50);u16(end,8,Math.min(count,65535));u16(end,10,Math.min(count,65535));u32(end,12,Math.min(cdSize,max32));u32(end,16,Math.min(cdStart,max32));await write(end);res.end();
+  }finally{res.off('close',cancel);activeArchives--;}
 }
 async function streamMedia(req,res,id,user){
  const item=await readItem(id);await assertVisible(item.projectId,user);const file=path.join(uploads,id,'media');const {size}=await fs.stat(file);let start=0,end=size-1,status=200;
@@ -285,6 +387,10 @@ const server=http.createServer(async(req,res)=>{
     const states=await Promise.all(slugs.map(async slug=>[slug,await hiddenProject(slug)]));
     return json(res,200,Object.fromEntries(states));
   }
+  if(route.startsWith('/project-archives/')&&req.method==='GET'){
+    const user=await verify(cookie(req));if(!isLecturer(user))throw fail(403,'Lecturer account required.');
+    return await streamArchive(req,res,route.slice('/project-archives/'.length));
+  }
   if(route.startsWith('/media/')&&['GET','HEAD'].includes(req.method)){const user=await verify(cookie(req));return await streamMedia(req,res,route.slice(7),user);}
   const t=bearer(req);const user=await verify(t);setSession(res,t,user);
   if(route==='/projects'&&req.method==='GET'){
@@ -309,14 +415,29 @@ const server=http.createServer(async(req,res)=>{
     if(!['true','false'].includes(hidden))throw fail(400,'Invalid visibility state.');
     await serialize(()=>setHiddenProject(slug,hidden==='true'));return json(res,200,{slug,hidden:hidden==='true'});
   }
+  if(route.startsWith('/project-archives/')&&req.method==='POST'){
+    if(!isLecturer(user))throw fail(403,'Lecturer account required.');
+    if(activeArchives>=2)throw fail(429,'The server is preparing other ZIP downloads. Try again shortly.');
+    const snapshot=await serialize(()=>snapshotArchive(route.slice('/project-archives/'.length)));
+    return json(res,200,{filename:snapshot.filename,count:snapshot.entries.length});
+  }
+  if(route.startsWith('/uploads/')&&route.endsWith('/move')&&req.method==='PUT'){
+    if(!isLecturer(user))throw fail(403,'Lecturer account required.');
+    const id=route.slice('/uploads/'.length,-'/move'.length);
+    const body=await readProjectBody(req);
+    if(!body||typeof body.from!=='string'||typeof body.to!=='string')throw fail(400,'Choose a destination project.');
+    return json(res,200,await serialize(()=>moveSubmission(id,body.from,body.to)));
+  }
   if(route==='/uploads'&&req.method==='GET')return json(res,200,await visibleItems(user));
   if(route==='/uploads'&&req.method==='POST')return await upload(req,res,user);
   if(route.startsWith('/uploads/')&&req.method==='DELETE'){
+    return await serialize(async()=>{
     const id=route.slice(9),item=await readItem(id);
     await assertVisible(item.projectId,user);
     // Preserve original lecturer account and owner rule; verified token claims only.
     if(user.uid!==item.uploaderUid&&user.email!==process.env.CLASSUPLOAD_LECTURER_EMAIL)throw fail(403,'Only the uploader or lecturer can remove this submission.');
     await fs.rename(path.join(uploads,id),path.join(trash,id));submissionIndex.delete(id);refreshPreview(item.projectId);broadcast();return json(res,200,{ok:true});
+    });
   }
   throw fail(404,'Not found.');
  }catch(e){if(res.headersSent){res.destroy();return;}const status=typeof e.code==='number'?e.code:500;if(status===500)console.error('classupload request failed:',e.code||e.name);json(res,status,status===500?{error:'Server error.'}:{error:e.message});}

@@ -46,19 +46,26 @@ export function startServerMediaUpload(params: {projectId: string; file: File; m
   return {promise, cancel: () => {canceled = true; xhr?.abort();}};
 }
 export function subscribeServerMediaUploads(onData: (items: MediaSubmission[])=>void, onError?: (error: Error)=>void) {
-  let active = true;
-  let timer: ReturnType<typeof setTimeout>;
-  let reported = false;
-  const poll = async () => {
-    try {
-      const data = await (await request('/uploads')).json();
-      if (active) onData(data);
-      reported = false;
-    } catch (error) { if(active && !reported) {reported = true; onError?.(error instanceof Error ? error : new Error('Could not load uploads.'));} }
-    finally { if(active) timer = setTimeout(poll, 10000); }
-  };
-  void poll();
-  return () => {active = false; clearTimeout(timer);};
+  let active=true,busy=false,pending=false,reported=false;
+  const controller=new AbortController();
+  async function refresh(){
+    if(!active)return;
+    if(busy){pending=true;return;}
+    busy=true;
+    try{
+      const data=await (await request('/uploads',{signal:controller.signal})).json();
+      if(active)onData(data);reported=false;
+    }catch(error){if(active&&!reported){reported=true;onError?.(error instanceof Error?error:new Error('Could not load uploads.'));}}
+    finally{busy=false;if(pending&&active){pending=false;void refresh();}}
+  }
+  const source=new EventSource(API+'/project-events');
+  source.onmessage=()=>void refresh();
+  source.onopen=()=>void refresh();
+  const timer=setInterval(()=>void refresh(),5000);
+  const onFocus=()=>void refresh();
+  window.addEventListener('focus',onFocus);
+  void refresh();
+  return()=>{active=false;controller.abort();source.close();clearInterval(timer);window.removeEventListener('focus',onFocus);};
 }
 export async function deleteServerMediaUpload(item: MediaSubmission) { await request('/uploads/' + encodeURIComponent(item.id), {method:'DELETE'}); }
 
@@ -118,4 +125,19 @@ export function subscribeServerProjects(lecturer:boolean,onData:(projects:Projec
   window.addEventListener('focus',onFocus);
   void refresh();
   return()=>{active=false;controller.abort();source.close();clearInterval(timer);window.removeEventListener('focus',onFocus);};
+}
+
+export async function moveServerSubmission(item:MediaSubmission,to:string):Promise<MediaSubmission>{
+  return (await request('/uploads/'+encodeURIComponent(item.id)+'/move',{
+    method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:item.projectId,to})
+  })).json();
+}
+export async function downloadProjectArchive(slug:string):Promise<number>{
+  const endpoint='/project-archives/'+encodeURIComponent(slug);
+  const ready=await (await request(endpoint,{method:'POST'})).json() as {filename:string;count:number};
+  // Use the native browser download manager, not a memory-heavy Blob.
+  const link=document.createElement('a');
+  link.href=API+endpoint;link.download=ready.filename;
+  document.body.appendChild(link);link.click();link.remove();
+  return ready.count;
 }

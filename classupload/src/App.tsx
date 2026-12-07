@@ -26,7 +26,7 @@ import {
   signOutUser,
   subscribeAuth,
 } from './lib/firebase';
-import { deleteServerMediaUpload, subscribeServerMediaUploads, clearMediaSession, updateProjectVisibility, subscribeServerProjects, saveServerProject, deleteServerProject } from './lib/serverMedia';
+import { deleteServerMediaUpload, subscribeServerMediaUploads, clearMediaSession, updateProjectVisibility, subscribeServerProjects, saveServerProject, deleteServerProject, moveServerSubmission, downloadProjectArchive } from './lib/serverMedia';
 const BASE = '/classupload';
 const stripBase = (path: string) => path === BASE || path === BASE + '/' ? '/' : path.startsWith(BASE + '/') ? path.slice(BASE.length) : path;
 
@@ -202,7 +202,13 @@ function AppContent() {
   const studentSlugs=new Set(studentProjects.map(p=>p.slug));
   const studentProjectAvailable=!!activeSlug&&visibilityKnown&&studentSlugs.has(activeSlug);
   const studentSubmissions=allSubmissions.filter(s=>studentSlugs.has(s.projectId));
-  const studentComments=comments.filter(c=>studentSlugs.has(c.projectId));
+  // Comments remain browser-local; derive project membership from the stable submission ID.
+  const submissionProjectMap=new Map(allSubmissions.map(s=>[s.id,s.projectId]));
+  const mappedComments=comments.flatMap(c=>{
+    const projectId=submissionProjectMap.get(c.submissionId);
+    return projectId?[{...c,projectId}]:[];
+  });
+  const studentComments=mappedComments.filter(c=>studentSlugs.has(c.projectId));
   const activeProject=activeSlug ? projects.find(p=>p.slug===activeSlug)||null : null;
   const isVirtualProject=false;
   const hidden=(slug:string)=>visibility[slug]===true;
@@ -255,9 +261,9 @@ function AppContent() {
 
   const activeComments = useMemo(() => {
     if (!activeProject) return [];
-    const target = activeProject.slug.toLowerCase();
-    return comments.filter((c) => c.projectId.toLowerCase() === target);
-  }, [comments, activeProject]);
+    const ids=new Set(activeSubmissions.map(s=>s.id));
+    return comments.filter(c=>ids.has(c.submissionId));
+  }, [comments, activeProject, activeSubmissions]);
 
   // Auth handlers
   async function handleSignIn() {
@@ -340,6 +346,19 @@ function AppContent() {
     }
   }
 
+  async function handleMoveSubmission(submission:MediaSubmission,to:string){
+    if(!canToggleVisibility)throw Error('Lecturer account required.');
+    const moved=await moveServerSubmission(submission,to);
+    setServerSubmissions(prev=>prev.map(s=>s.id===moved.id?moved:s));
+    setVisibilityRefresh(v=>v+1);
+    pushToast('Submission moved successfully.','success');
+  }
+  async function handleDownloadAll(slug:string){
+    if(!canToggleVisibility)throw Error('Lecturer account required.');
+    const count=await downloadProjectArchive(slug);
+    pushToast('ZIP download requested for '+count+' files. Check your browser downloads.','success');
+  }
+
   // Comments & nested replies (stamped with Google avatar & Google name)
   function handleAddComment(
     submissionId: string,
@@ -406,7 +425,7 @@ function AppContent() {
             mode="lecturer"
             projects={projects}
             submissions={allSubmissions}
-            comments={comments}
+            comments={mappedComments}
             onNavigate={navigate}
             onOpenCreateProject={() => openProjectEditor(null)}
             onEditProject={openProjectEditor}
@@ -448,6 +467,9 @@ function AppContent() {
             onToggleVisibility={() => void handleToggleVisibility(activeProject.slug)}
             onEditProject={() => openProjectEditor(activeProject)}
             onCopyStudentLink={() => void handleCopyStudentLink(activeProject.slug)}
+            moveTargets={canToggleVisibility ? projects : undefined}
+            onMoveSubmission={canToggleVisibility ? handleMoveSubmission : undefined}
+            onDownloadAll={canToggleVisibility ? () => handleDownloadAll(activeProject.slug) : undefined}
             onRequestSignIn={() => void handleSignIn()}
             onUploaded={handleUploaded}
             onDeleteSubmission={(sub) => void handleDeleteSubmission(sub)}

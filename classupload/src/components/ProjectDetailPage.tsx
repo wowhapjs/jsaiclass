@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
+  FolderInput,
+  Search,
   Film,
   Maximize2,
   MessageSquare,
@@ -38,6 +41,9 @@ interface ProjectDetailPageProps {
   visibilityDisabled?: boolean;
   onToggleVisibility?: () => void;
   onCopyStudentLink?: () => void;
+  moveTargets?: ProjectItem[];
+  onMoveSubmission?: (submission:MediaSubmission,to:string)=>Promise<void>;
+  onDownloadAll?: ()=>Promise<void>;
   onRequestSignIn: () => void;
   onUploaded: (submission: MediaSubmission) => void;
   onDeleteSubmission: (submission: MediaSubmission) => void;
@@ -65,6 +71,9 @@ export function ProjectDetailPage({
   visibilityDisabled = true,
   onToggleVisibility,
   onCopyStudentLink,
+  moveTargets,
+  onMoveSubmission,
+  onDownloadAll,
   onRequestSignIn,
   onUploaded,
   onDeleteSubmission,
@@ -78,6 +87,10 @@ export function ProjectDetailPage({
   const [detailSubmissionId, setDetailSubmissionId] = useState<string | null>(null);
   const [confirmDeleteSubId, setConfirmDeleteSubId] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [moving,setMoving]=useState<MediaSubmission|null>(null);
+  const [savingAll,setSavingAll]=useState(false);
+  const [archiveError,setArchiveError]=useState('');
+  const downloadLock=useRef(false);
 
   const isLecturer = mode === 'lecturer';
 
@@ -118,6 +131,13 @@ export function ProjectDetailPage({
   function openCinemaForSubmission(submissionId: string, autoFullscreen: boolean) {
     const idx = submissions.findIndex((s) => s.id === submissionId);
     onOpenCinema(idx >= 0 ? idx : 0, autoFullscreen);
+  }
+
+  async function handleDownload(){
+    if(!onDownloadAll||downloadLock.current)return;
+    downloadLock.current=true;setSavingAll(true);setArchiveError('');
+    try{await onDownloadAll();}catch(error){setArchiveError(error instanceof Error?error.message:'Could not start ZIP download.');}
+    finally{downloadLock.current=false;setSavingAll(false);}
   }
 
   function handleCopy() {
@@ -198,6 +218,12 @@ export function ProjectDetailPage({
                 </button>
               )}
 
+              {onDownloadAll && (
+                <button type="button" onClick={()=>void handleDownload()} disabled={savingAll||serverLoading||!submissions.length} title="Save every original file in this project as a ZIP"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium bg-white border border-[#D4D4D8] text-[#111113] rounded-lg hover:bg-[#EFEFEC] transition-colors whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed">
+                  <Download className="w-4 h-4 text-[#52525B]" />{savingAll?'Preparing…':'Save All As'}
+                </button>
+              )}
               {submissions.length > 0 && (
                 <button
                   type="button"
@@ -212,6 +238,8 @@ export function ProjectDetailPage({
           )}
         </div>
       </section>
+
+      {archiveError && <p role="alert" className="text-sm text-[#991B1B]">{archiveError}</p>}
 
       {/* Sign-in reminder for lecturer viewing cloud submissions */}
       {isLecturer && !user && (
@@ -386,18 +414,20 @@ export function ProjectDetailPage({
                           {formatRelativeTime(item.createdAt)}
                         </span>
 
-                        {canDelete && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConfirmDeleteSubId(confirmingDelete ? null : item.id)
-                            }
-                            aria-label="Delete submission"
-                            className="p-1 rounded-md text-[#A1A1AA] hover:text-[#DC2626] hover:bg-[#FEE2E2]/50 transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onMoveSubmission && <button type="button" title="Move to another project" aria-label={'Move '+item.title+' to another project'}
+                            onClick={()=>{setConfirmDeleteSubId(null);setMoving(item);}}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[#52525B] hover:bg-[#EFF6FF] hover:text-[#1D4ED8] text-xs font-medium">
+                            <FolderInput className="w-3.5 h-3.5" /> Move
+                          </button>}
+                          {canDelete && (
+                            <button type="button" onClick={()=>setConfirmDeleteSubId(confirmingDelete?null:item.id)}
+                              aria-label="Delete submission" title="Delete submission"
+                              className="p-1 rounded-md text-[#A1A1AA] hover:text-[#DC2626] hover:bg-[#FEE2E2]/50 transition-colors">
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <h3 className="font-display text-base font-semibold text-[#111113] line-clamp-1">
@@ -649,6 +679,10 @@ export function ProjectDetailPage({
         )}
       </section>
 
+      {moving && onMoveSubmission && <MoveSubmissionDialog key={moving.id} item={moving} current={project} targets={moveTargets??[]}
+        onClose={()=>setMoving(null)}
+        onMove={async(to)=>{await onMoveSubmission(moving,to);setMoving(null);setDetailSubmissionId(null);}} />}
+
       {/* Split Submission Detail + Comments Modal */}
       {activeDetailSubmission && (
         <div
@@ -759,4 +793,62 @@ export function ProjectDetailPage({
       )}
     </main>
   );
+}
+
+function MoveSubmissionDialog({item,current,targets,onClose,onMove}:{item:MediaSubmission;current:ProjectItem;targets:ProjectItem[];onClose:()=>void;onMove:(slug:string)=>Promise<void>}) {
+  const dialog=useRef<HTMLDialogElement>(null);
+  const search=useRef<HTMLInputElement>(null);
+  const lock=useRef(false);
+  const [query,setQuery]=useState('');
+  const [selected,setSelected]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const available=targets.filter(p=>p.slug!==item.projectId).sort((a,b)=>a.title.localeCompare(b.title));
+  const q=query.trim().toLocaleLowerCase();
+  const filtered=available.filter(p=>(p.title+' '+p.slug).toLocaleLowerCase().includes(q));
+  const target=available.find(p=>p.slug===selected);
+  useEffect(()=>{
+    const el=dialog.current;
+    if(el&&!el.open){el.showModal();search.current?.focus();}
+    return()=>{if(el?.open)el.close();};
+  },[]);
+  async function submit(){
+    if(!target||lock.current)return;
+    lock.current=true;setBusy(true);setError('');
+    try{await onMove(target.slug);}
+    catch(e){setError(e instanceof Error?e.message:'Could not move submission.');lock.current=false;setBusy(false);}
+  }
+  return <dialog ref={dialog} aria-labelledby="move-submission-heading" onCancel={e=>{e.preventDefault();if(!lock.current)onClose();}}
+    className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-[#E4E4E7] bg-white text-[#111113] shadow-2xl backdrop:bg-black/55 p-0">
+    <div className="p-5 sm:p-6 space-y-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 id="move-submission-heading" className="font-display text-lg font-semibold">Move submission</h2>
+          <p className="text-sm text-[#52525B] break-words mt-1">{item.title} · {item.uploaderName}</p>
+          <p className="text-xs text-[#71717A] mt-1">From: {current.title}</p>
+        </div>
+        <button type="button" disabled={busy} onClick={onClose} aria-label="Close move dialog" className="p-2 rounded-lg hover:bg-[#F4F4F5] disabled:opacity-40"><X className="w-5 h-5" /></button>
+      </div>
+      <div className="relative">
+        <Search className="absolute left-3 top-3 w-4 h-4 text-[#71717A]" />
+        <input ref={search} type="search" aria-label="Search projects by title or URL" placeholder="Search projects…" value={query} onChange={e=>setQuery(e.target.value)} disabled={busy}
+          className="w-full border border-[#D4D4D8] rounded-lg pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      </div>
+      <fieldset disabled={busy} className="max-h-[min(36vh,280px)] overflow-y-auto border border-[#E4E4E7] rounded-lg">
+        <legend className="sr-only">Destination project</legend>
+        {filtered.length===0?<p className="p-5 text-sm text-[#71717A]">{available.length?'No matching projects.':'Create another project first.'}</p>:filtered.map(p=>
+          <label key={p.slug} className={'flex items-center gap-3 p-3 cursor-pointer border-b last:border-b-0 border-[#E4E4E7] '+(selected===p.slug?'bg-[#EFF6FF]':'hover:bg-[#FAFAFA]')}>
+            <input type="radio" name="destination-project" checked={selected===p.slug} onChange={()=>setSelected(p.slug)} className="shrink-0 accent-blue-600" />
+            <span className="flex-1 min-w-0"><span className="block text-sm font-medium truncate">{p.title}</span><span className="block text-xs text-[#71717A] truncate">/{p.slug}</span></span>
+            {p.hidden && <span className="text-[10px] font-medium text-[#92400E] bg-[#FFFBEB] rounded px-2 py-1 shrink-0">Hidden</span>}
+          </label>)}
+      </fieldset>
+      <p className="text-xs text-[#52525B]">{target?('To: '+target.title+(target.hidden?' · Hidden from students':' · Visible to students')):'Select the destination. Original file and student attribution are preserved.'}</p>
+      {error&&<p role="alert" className="text-sm text-[#991B1B]">{error}</p>}
+      <div className="flex justify-end gap-2 pt-2">
+        <button type="button" onClick={onClose} disabled={busy} className="px-4 py-2 text-sm border border-[#D4D4D8] rounded-lg disabled:opacity-40">Cancel</button>
+        <button type="button" onClick={()=>void submit()} disabled={!target||busy} className="px-4 py-2 text-sm font-medium rounded-lg bg-[#1D4ED8] text-white disabled:opacity-40">{busy?'Moving…':'Move submission'}</button>
+      </div>
+    </div>
+  </dialog>;
 }
