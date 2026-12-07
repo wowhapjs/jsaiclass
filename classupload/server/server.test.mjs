@@ -16,6 +16,10 @@ const pub=pair.publicKey.export({type:'spki',format:'pem'});
 const enc=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
 function makeToken(uid,overrides={}) {const now=Math.floor(Date.now()/1000);const payload={aud:project,iss:`https://securetoken.google.com/${project}`,sub:uid,iat:now-2,exp:now+300,auth_time:now-3,email_verified:true,email:uid+'@example.test',firebase:{sign_in_provider:'google.com'},...overrides};const text=enc({alg:'RS256',kid:'fixture'})+'.'+enc(payload);return text+'.'+sign('RSA-SHA256',Buffer.from(text),pair.privateKey).toString('base64url');}
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
+// The staging host can pause for seconds under I/O pressure. Avoid stale HTTP keep-alive
+// sockets in the test client (especially across synchronous fixture generation).
+const nativeFetch=globalThis.fetch;
+globalThis.fetch=(url,opts={})=>{const headers=new Headers(opts.headers);headers.set('Connection','close');return nativeFetch(url,{...opts,headers});};
 test('auth, upload, content validation, persistence, range, ownership and soft-delete',async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'classupload-test-')); let child;
  try{
