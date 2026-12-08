@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: command -v ffmpeg && command -v ffprobe
+      - run: (command -v ffmpeg && command -v ffprobe) || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: npm ci --no-audit --no-fund
       - run: CLASSUPLOAD_TEST_UNZIP=1 npm test
       - run: npm run lint
