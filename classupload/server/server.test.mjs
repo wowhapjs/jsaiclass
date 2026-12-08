@@ -107,6 +107,30 @@ test('auth, upload, content validation, persistence, range, ownership and soft-d
   assert.equal((await fetch(origin.replace('/classupload','')+imagePreview.thumbnailUrl)).status,404);
   assert.equal((await api('/uploads/'+video.id,{method:'DELETE',headers:headers(owner)})).status,200);
   await waitPreview(p=>p.thumbnailUrl?.endsWith(item.id));
+  const audioPath=path.join(root,'fixture.mp3');
+  execFileSync('ffmpeg',['-nostdin','-loglevel','error','-f','lavfi','-i','sine=frequency=440:duration=1','-c:a','libmp3lame','-threads','1','-y',audioPath]);
+  const mp3=await fs.readFile(audioPath);
+  assert.equal((await upload(Buffer.from('ID3bogus payload'),'audio/mpeg')).status,415);
+  assert.equal((await upload(png,'audio/mpeg')).status,415);
+  const audioRes=await upload(mp3,'audio/mpeg');assert.equal(audioRes.status,201);
+  const audio=await audioRes.json();assert.equal(audio.mediaType,'audio');assert.equal(audio.mimeType,'audio/mpeg');
+  const audioPreview=await waitPreview(p=>p.thumbnailUrl?.endsWith(audio.id));assert.equal(audioPreview.thumbnailMediaType,'audio');
+  assert.equal((await fetch(origin.replace('/classupload','')+audioPreview.thumbnailUrl)).status,200);
+  const audioList=await api('/uploads',{headers:headers(owner)});const audioCookie=audioList.headers.get('set-cookie').split(';')[0];
+  const audioRange=await fetch(origin.replace('/classupload','')+audio.mediaUrl,{headers:{Cookie:audioCookie,Range:'bytes=0-31'}});
+  assert.equal(audioRange.status,206);assert.equal(audioRange.headers.get('content-type'),'audio/mpeg');assert.deepEqual(Buffer.from(await audioRange.arrayBuffer()),mp3.subarray(0,32));
+  const audioReady=await api('/project-archives/demo',{method:'POST',headers:headers(lecturer)});assert.equal(audioReady.status,200);assert.equal((await audioReady.json()).count,2);
+  const audioZip=await api('/project-archives/demo',{headers:{Cookie:audioReady.headers.get('set-cookie').split(';')[0]}});
+  assert.equal(audioZip.status,200);
+  const audioBytes=Buffer.from(await audioZip.arrayBuffer());let pos=audioBytes.readUInt32LE(audioBytes.length-6);let audioFound=false;
+  for(let i=0;i<2;i++){const n=audioBytes.readUInt16LE(pos+28),x=audioBytes.readUInt16LE(pos+30),c=audioBytes.readUInt16LE(pos+32);
+    const name=audioBytes.subarray(pos+46,pos+46+n).toString('utf8');
+    if(name.endsWith('_02.mp3')){const loc=audioBytes.readUInt32LE(pos+42),start=loc+30+audioBytes.readUInt16LE(loc+26)+audioBytes.readUInt16LE(loc+28);assert.deepEqual(inflateRawSync(audioBytes.subarray(start,start+audioBytes.readUInt32LE(pos+20))),mp3);audioFound=true;}
+    pos+=46+n+x+c;
+  }
+  assert.ok(audioFound);
+  assert.equal((await api('/uploads/'+audio.id,{method:'DELETE',headers:headers(owner)})).status,200);
+  await waitPreview(p=>p.thumbnailUrl?.endsWith(item.id));
   const listing=await api('/uploads',{headers:headers(other)});assert.equal(listing.status,200);assert.equal((await listing.json()).length,1);const c=listing.headers.get('set-cookie').split(';')[0];
   assert.equal((await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`)).status,401);
   const range=await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`,{headers:{Cookie:c,Range:'bytes=0-7'}});assert.equal(range.status,206);assert.deepEqual(Buffer.from(await range.arrayBuffer()),png.subarray(0,8));

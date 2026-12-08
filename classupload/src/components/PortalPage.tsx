@@ -22,7 +22,7 @@ export function PortalPage({ onNavigate }: PortalPageProps) {
               <p className="text-[15px] sm:text-base text-[#52525B] leading-[1.68] max-w-lg">
                 Choose your dedicated workspace below. Lecturers create projects and screen student
                 submissions fullscreen at <span className="font-mono text-[#111113]">/classupload/lecturer</span>.
-                Students upload images or videos and leave feedback at{' '}
+                Students upload images, videos or MP3 files and leave feedback at{' '}
                 <span className="font-mono text-[#111113]">/classupload/student</span>.
               </p>
             </div>
@@ -65,7 +65,7 @@ export function PortalPage({ onNavigate }: PortalPageProps) {
                     Student Site
                   </h2>
                   <p className="text-xs text-white/75 leading-relaxed">
-                    Upload images or videos and post comments &amp; replies with Google.
+                    Upload images, videos or MP3 files and post comments &amp; replies with Google.
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-white">

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Film, Image as ImageIcon } from 'lucide-react';
+import { Film, Music2, Image as ImageIcon } from 'lucide-react';
 
 interface ResilientImageProps {
   src: string;
@@ -63,4 +63,12 @@ export function VideoPosterPlaceholder({ title, dark = true }: VideoPosterPlaceh
       <span className="text-xs font-medium line-clamp-2 max-w-[220px]">{title}</span>
     </div>
   );
+}
+
+export function AudioFrame({src,title,autoPlay=false,onDuration}:{src?:string;title:string;autoPlay?:boolean;onDuration?:(seconds:number)=>void}){
+  return <div className="w-full h-full min-h-0 flex flex-col justify-center items-center gap-3 bg-gradient-to-br from-[#172554] via-[#111827] to-[#09090B] text-white px-4 py-3 text-center">
+    <Music2 className="w-10 h-10 sm:w-12 sm:h-12 text-blue-200" strokeWidth={1.5}/>
+    <span className="text-sm font-semibold line-clamp-2 max-w-full break-words">{title}</span><span className="text-[10px] tracking-widest text-blue-200">MP3 AUDIO</span>
+    {src&&<audio key={src} src={src} controls autoPlay={autoPlay} preload={onDuration?'metadata':'none'} aria-label={'Play '+title} onLoadedMetadata={e=>onDuration?.(e.currentTarget.duration)} className="w-full max-w-md" />}
+  </div>;
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type For
 import {
   AlertCircle,
   Film,
+  Music2,
   Image as ImageIcon,
   Upload,
   X,
@@ -11,6 +12,7 @@ import { BLUEPRINT_LIMITS } from '../lib/firebase';
 import { startServerMediaUpload, type ServerUploadHandle } from '../lib/serverMedia';
 import { createSafeId, formatFileSize } from '../lib/classroomStore';
 import { GoogleBadgeAvatar, GoogleLogoSvg } from './GoogleBadgeAvatar';
+import { AudioFrame } from './MediaFrame';
 
 interface UploadPanelProps {
   projectId: string;
@@ -68,30 +70,25 @@ export function UploadPanel({
     const isImg = ['image/jpeg','image/png','image/webp','image/gif'].includes(candidate.type);
     const isVid = ['video/mp4','video/webm','video/quicktime'].includes(candidate.type);
 
-    if (!isImg && !isVid) {
-      setErrorMessage('Please choose a valid image (JPG, PNG, WebP, GIF) or video (MP4, WebM, MOV) file.');
+    const isMp3 = /\.mp3$/i.test(candidate.name) && ['audio/mpeg','audio/mp3','audio/x-mp3','audio/mpeg3','application/octet-stream',''].includes(candidate.type);
+    if (!isImg && !isVid && !isMp3) {
+      setErrorMessage('Please choose an image (JPG, PNG, WebP, GIF), video (MP4, WebM, MOV), or MP3 audio file.');
       return;
     }
 
-    const effectiveType: MediaType = isVid ? 'video' : 'image';
-    if (effectiveType !== mediaType) {
-      setMediaType(effectiveType);
-    }
-
-    const limitBytes =
-      effectiveType === 'video' ? BLUEPRINT_LIMITS.videoMaxBytes : BLUEPRINT_LIMITS.imageMaxBytes;
+    const effectiveType: MediaType = isMp3 ? 'audio' : isVid ? 'video' : 'image';
+    const limitBytes = effectiveType === 'audio' ? BLUEPRINT_LIMITS.audioMaxBytes : effectiveType === 'video' ? BLUEPRINT_LIMITS.videoMaxBytes : BLUEPRINT_LIMITS.imageMaxBytes;
 
     if (candidate.size > limitBytes) {
       setErrorMessage(
-        effectiveType === 'video'
-          ? `Video is too large (${formatFileSize(candidate.size)}). Maximum allowed size is 200 MB.`
-          : `Image is too large (${formatFileSize(candidate.size)}). Maximum allowed size is 30 MB.`,
+        `File is too large (${formatFileSize(candidate.size)}). Maximum allowed size is ${formatFileSize(limitBytes)}.`,
       );
       return;
     }
 
+    if (effectiveType !== mediaType) setMediaType(effectiveType);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
-    const objectUrl = URL.createObjectURL(candidate);
+    const objectUrl = URL.createObjectURL(isMp3 && candidate.type!=='audio/mpeg' ? new Blob([candidate],{type:'audio/mpeg'}) : candidate);
     setFile(candidate);
     setPreviewUrl(objectUrl);
     setMediaMeta('');
@@ -120,7 +117,7 @@ export function UploadPanel({
       return;
     }
     if (!file) {
-      setErrorMessage(`Please select ${mediaType === 'video' ? 'a video' : 'an image'} file to upload.`);
+      setErrorMessage(`Please select ${mediaType === 'audio' ? 'an MP3 audio' : mediaType === 'video' ? 'a video' : 'an image'} file to upload.`);
       return;
     }
     const cleanTitle = title.trim();
@@ -182,7 +179,7 @@ export function UploadPanel({
   const acceptAttr =
     mediaType === 'video'
       ? 'video/mp4,video/webm,video/quicktime'
-      : 'image/jpeg,image/png,image/webp,image/gif';
+      : mediaType === 'audio' ? '.mp3,audio/mpeg,audio/mp3' : 'image/jpeg,image/png,image/webp,image/gif';
 
   return (
     <section
@@ -196,7 +193,7 @@ export function UploadPanel({
             Upload Your Work
           </h2>
           <p className="text-sm text-[#52525B] mt-1">
-            Choose an image or video file to submit to this project.
+            Choose an image, video, or MP3 music file to submit to this project.
           </p>
         </div>
 
@@ -234,6 +231,10 @@ export function UploadPanel({
           >
             <Film className="w-3.5 h-3.5" />
             Video
+          </button>
+          <button type="button" role="tab" aria-selected={mediaType==='audio'} disabled={uploading} onClick={()=>handleSwitchMediaType('audio')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${mediaType==='audio'?'bg-white text-[#111113] shadow-xs':'text-[#52525B] hover:text-[#111113]'} disabled:opacity-40`}>
+            <Music2 className="w-3.5 h-3.5" /> MP3
           </button>
         </div>
       </div>
@@ -297,7 +298,7 @@ export function UploadPanel({
                 }`}
               >
                 <div className="w-11 h-11 rounded-full bg-white border border-[#E4E4E7] flex items-center justify-center text-[#111113] mb-3.5">
-                  {mediaType === 'video' ? (
+                  {mediaType === 'audio' ? <Music2 className="w-5 h-5" strokeWidth={1.6} /> : mediaType === 'video' ? (
                     <Film className="w-5 h-5" strokeWidth={1.6} />
                   ) : (
                     <ImageIcon className="w-5 h-5" strokeWidth={1.6} />
@@ -306,18 +307,18 @@ export function UploadPanel({
                 <p className="text-sm font-medium text-[#111113]">
                   {mediaType === 'video'
                     ? 'Drag & drop a video file, or click to browse'
-                    : 'Drag & drop an image file, or click to browse'}
+                    : mediaType === 'audio' ? 'Drag & drop an MP3 file, or click to browse' : 'Drag & drop an image file, or click to browse'}
                 </p>
                 <p className="text-xs text-[#71717A] mt-1.5 tabular-nums">
                   {mediaType === 'video'
                     ? 'MP4, WebM, MOV · Max 200 MB'
-                    : 'JPG, PNG, WebP, GIF · Max 30 MB'}
+                    : mediaType === 'audio' ? 'MP3 · Max 50 MB' : 'JPG, PNG, WebP, GIF · Max 30 MB'}
                 </p>
               </div>
             ) : (
               <div className="space-y-2.5">
                 <div className="relative aspect-[16/10] rounded-xl overflow-hidden bg-[#050505] border border-[#E4E4E7]">
-                  {mediaType === 'video' ? (
+                  {mediaType === 'audio' ? <AudioFrame src={previewUrl} title={file.name} onDuration={duration=>{if(Number.isFinite(duration)){const secs=Math.round(duration);setMediaMeta(Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0'));}}} /> : mediaType === 'video' ? (
                     <video
                       src={previewUrl}
                       controls
@@ -359,7 +360,7 @@ export function UploadPanel({
                 <div className="flex items-center justify-between gap-3 text-xs text-[#52525B] px-0.5">
                   <span className="truncate font-medium text-[#111113]">{file.name}</span>
                   <span className="shrink-0 tabular-nums text-[#71717A]">
-                    {mediaType === 'video' ? 'Video' : 'Image'}
+                    {mediaType === 'audio' ? 'MP3' : mediaType === 'video' ? 'Video' : 'Image'}
                     {' · '}
                     {formatFileSize(file.size)}
                     {mediaMeta ? ` · ${mediaMeta}` : ''}
@@ -463,7 +464,7 @@ export function UploadPanel({
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#1D4ED8] text-white rounded-lg hover:bg-[#1E40AF] disabled:opacity-40 transition-colors whitespace-nowrap"
                 >
                   <Upload className="w-4 h-4" />
-                  Upload {mediaType === 'video' ? 'Video' : 'Image'}
+                  Upload {mediaType === 'audio' ? 'MP3' : mediaType === 'video' ? 'Video' : 'Image'}
                 </button>
               )}
             </div>

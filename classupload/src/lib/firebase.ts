@@ -17,6 +17,7 @@ export const BLUEPRINT_LIMITS = {
   photoUrlMax: 1024,
   imageMaxBytes: 30 * 1024 * 1024, // 30MB
   videoMaxBytes: 200 * 1024 * 1024, // 200MB
+  audioMaxBytes: 50 * 1024 * 1024, // 50MB
 } as const;
 
 export function mapFirebaseUser(user: User | null): AuthUser | null {

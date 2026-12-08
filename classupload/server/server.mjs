@@ -23,7 +23,7 @@ const projectsDir=path.join(data,'projects');
 for (const dir of [uploads,trash,temp,visibilityDir,projectsDir]) await fs.mkdir(dir,{recursive:true,mode:0o700});
 const MiB = 1024*1024;
 const maxTotal = Number(process.env.CLASSUPLOAD_MAX_BYTES || 10*1024**3);
-const formats = {'image/jpeg': ['image',30*MiB], 'image/png':['image',30*MiB], 'image/webp':['image',30*MiB], 'image/gif':['image',30*MiB], 'video/mp4':['video',200*MiB], 'video/webm':['video',200*MiB], 'video/quicktime':['video',200*MiB]};
+const formats = {'image/jpeg': ['image',30*MiB], 'image/png':['image',30*MiB], 'image/webp':['image',30*MiB], 'image/gif':['image',30*MiB], 'video/mp4':['video',200*MiB], 'video/webm':['video',200*MiB], 'video/quicktime':['video',200*MiB], 'audio/mpeg':['audio',50*MiB]};
 const safeId = /^[a-zA-Z0-9_-]{1,128}$/;
 const safeSlug = /^[a-z0-9]{1,64}$/;
 const cookieName = 'classupload_token';
@@ -127,7 +127,7 @@ async function saveCatalogProject(slug,body,mode,user){
   await persistProject(p);broadcast();return publicProject(p);
 }
 // Only one bounded FFmpeg process runs at a time. Derived JPEGs contain no source metadata.
-const inputFormats={'image/jpeg':'jpeg_pipe','image/png':'png_pipe','image/webp':'webp_pipe','image/gif':'gif','video/mp4':'mov','video/quicktime':'mov','video/webm':'matroska'};
+const inputFormats={'image/jpeg':'jpeg_pipe','image/png':'png_pipe','image/webp':'webp_pipe','image/gif':'gif','video/mp4':'mov','video/quicktime':'mov','video/webm':'matroska','audio/mpeg':'mp3'};
 const thumbFile=id=>path.join(uploads,id,'thumbnail-v1.jpg');
 function latestSubmission(slug){
   let newest=null;
@@ -147,7 +147,8 @@ async function generateThumbnail(item){
   try{
     const fmt=inputFormats[item.mimeType];
     if(!fmt)return false;
-    const args=['-nostdin','-hide_banner','-loglevel','error','-max_alloc','67108864','-threads','1','-filter_threads','1','-protocol_whitelist','file','-probesize','5000000','-analyzeduration','5000000','-f',fmt,'-i',path.join(uploads,item.id,'media'),'-map','0:v:0','-an','-sn','-dn','-frames:v','1','-vf','scale=640:360:force_original_aspect_ratio=decrease:force_divisible_by=2','-map_metadata','-1','-threads','1','-c:v','mjpeg','-q:v','5','-fs','524288','-f','image2','-update','1',scratch];
+    const audio=item.mediaType==='audio';
+    const args=['-nostdin','-hide_banner','-loglevel','error','-max_alloc','67108864','-threads','1','-filter_threads','1','-filter_complex_threads','1','-protocol_whitelist','file','-probesize','5000000','-analyzeduration','5000000','-f',fmt,...(audio?['-t','8']:[]),'-i',path.join(uploads,item.id,'media'),...(audio?['-filter_complex','[0:a:0]showwavespic=s=640x360:colors=0x60A5FA[v]','-map','[v]']:['-map','0:v:0','-vf','scale=640:360:force_original_aspect_ratio=decrease:force_divisible_by=2']),'-an','-sn','-dn','-frames:v','1','-map_metadata','-1','-threads','1','-c:v','mjpeg','-q:v','5','-fs','524288','-f','image2','-update','1',scratch];
     // No shell, networking or arbitrary format autodetection; time and memory per allocation are bounded.
     await runFile('ffmpeg',args,{timeout:20000,killSignal:'SIGKILL',maxBuffer:32768});
     const st=await fs.stat(scratch);
@@ -215,6 +216,7 @@ async function initializeCatalog(){
 async function readItem(id){if(!safeId.test(id))throw fail(404,'Submission not found.');try{return JSON.parse(await fs.readFile(path.join(uploads,id,'meta.json'),'utf8'));}catch(e){if(e.code==='ENOENT')throw fail(404,'Submission not found.');throw e;}}
 async function listItems(){const dirs=await fs.readdir(uploads,{withFileTypes:true});const all=await Promise.all(dirs.filter(d=>d.isDirectory()&&safeId.test(d.name)).map(d=>readItem(d.name).catch(e=>{if(e.code===404)return null;throw e;})));return all.filter(Boolean).sort((a,b)=>b.createdAt-a.createdAt);}
 function validSignature(m,b){
+ if(m==='audio/mpeg')return b.length>=4&&(b.toString('ascii',0,3)==='ID3'||(b[0]===255&&(b[1]&0xe0)===0xe0&&(b[1]&0x06)===0x02));
  if(m==='image/jpeg')return b.length>=3&&b.subarray(0,3).equals(Buffer.from([255,216,255]));
  if(m==='image/png')return b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
  if(m==='image/gif')return ['GIF87a','GIF89a'].includes(b.toString('ascii',0,6));
@@ -222,10 +224,18 @@ function validSignature(m,b){
  if(m==='video/webm')return b.subarray(0,4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3]));
  return b.length>=12&&b.toString('ascii',4,8)==='ftyp';
 }
+async function validateMp3(file){
+  try{
+    const {stdout}=await runFile('ffprobe',['-v','error','-max_alloc','67108864','-protocol_whitelist','file','-probesize','5000000','-analyzeduration','5000000','-f','mp3','-show_entries','stream=codec_name,codec_type','-of','json',file],{timeout:15000,killSignal:'SIGKILL',maxBuffer:16384});
+    const info=JSON.parse(stdout);
+    if(!info.streams?.some(s=>s.codec_name==='mp3'&&s.codec_type==='audio'))throw Error('Not MP3');
+    await runFile('ffmpeg',['-nostdin','-v','error','-xerror','-max_alloc','67108864','-threads','1','-protocol_whitelist','file','-f','mp3','-i',file,'-map','0:a:0','-t','1','-f','null','-'],{timeout:15000,killSignal:'SIGKILL',maxBuffer:16384});
+  }catch{throw fail(415,'Invalid or unreadable MP3 audio file.');}
+}
 let activeUploads=0, reservedBytes=0;
 async function usage(dir){let sum=0;for(const e of await fs.readdir(dir,{withFileTypes:true})){const p=path.join(dir,e.name); if(e.isDirectory())sum+=await usage(p);else if(e.isFile())sum+=(await fs.stat(p)).size;}return sum;}
 async function upload(req,res,user){
- const mime=req.headers['content-type'];const fmt=Object.hasOwn(formats,mime)?formats[mime]:null;if(!fmt)throw fail(415,'Unsupported image or video format.');
+ const mime=req.headers['content-type'];const fmt=Object.hasOwn(formats,mime)?formats[mime]:null;if(!fmt)throw fail(415,'Unsupported image, video or MP3 format.');
  const size=Number(req.headers['content-length']);if(!Number.isSafeInteger(size)||size<1||size>fmt[1])throw fail(413,'File exceeds size limit or has no valid length.');
  let m;try{m=JSON.parse(Buffer.from(req.headers['x-upload-metadata']||'','base64').toString('utf8'));}catch{throw fail(400,'Invalid upload metadata.');}
  if(!m||typeof m.projectId!=='string'||!safeSlug.test(m.projectId)||typeof m.title!=='string'||!m.title.trim()||m.title.length>140||typeof m.description!=='string'||m.description.length>1000||typeof m.fileName!=='string'||!m.fileName||m.fileName.length>255||typeof m.uploadId!=='string'||!safeId.test(m.uploadId))throw fail(400,'Invalid upload details.');
@@ -240,6 +250,7 @@ async function upload(req,res,user){
   const limiter=new Transform({transform(chunk,_,cb){count+=chunk.length;if(count>size||count>fmt[1]){cb(fail(413,'File exceeds size limit.'));return;}if(head.length<32)head=Buffer.concat([head,chunk.subarray(0,32-head.length)]);cb(null,chunk);}});
   await pipeline(req,limiter,createWriteStream(path.join(working,'media'),{flags:'wx',mode:0o600}));
   if(count!==size||!validSignature(mime,head))throw fail(415,'File content does not match the selected media format.');
+  if(mime==='audio/mpeg')await validateMp3(path.join(working,'media'));
   const item={id,projectId:m.projectId,title:m.title.trim(),description:m.description,mediaType:fmt[0],mediaUrl:`${base}/api/media/${id}`,fileName:m.fileName,mimeType:mime,fileSize:count,uploaderUid:user.uid,uploaderName:user.name,uploaderPhotoUrl:user.photo,createdAt:Date.now(),source:'server'};
   await fs.writeFile(path.join(working,'meta.json'),JSON.stringify(item),{mode:0o600,flag:'wx'});
   await serialize(async()=>{await assertVisible(m.projectId,user);await fs.rename(working,path.join(uploads,id));submissionIndex.set(id,item);refreshPreview(item.projectId);broadcast();});json(res,201,item);
@@ -262,7 +273,7 @@ async function moveSubmission(id,from,to){
 // Stream a standard UTF-8 ZIP, with ZIP64 central offsets/counts for large classes.
 // Original media bytes are deflated on the fly. No archive is staged on disk.
 const crcTable=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0;});
-const archiveExt={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov'};
+const archiveExt={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','audio/mpeg':'mp3'};
 function cleanArchiveName(value,fallback,limit=55){
   const clean=String(value||'').normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,'_').replace(/\s+/gu,' ').trim().replace(/^[. ]+|[. ]+$/gu,'');
   let result=Array.from(clean).slice(0,limit).join('').replace(/[. ]+$/u,'')||fallback;
