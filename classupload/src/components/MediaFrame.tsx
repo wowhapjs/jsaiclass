@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Film, Music2, Image as ImageIcon } from 'lucide-react';
+import { Film, Music2, FileText, ExternalLink, Download, Image as ImageIcon } from 'lucide-react';
 
 interface ResilientImageProps {
   src: string;
@@ -70,5 +70,16 @@ export function AudioFrame({src,title,autoPlay=false,onDuration}:{src?:string;ti
     <Music2 className="w-10 h-10 sm:w-12 sm:h-12 text-blue-200" strokeWidth={1.5}/>
     <span className="text-sm font-semibold line-clamp-2 max-w-full break-words">{title}</span><span className="text-[10px] tracking-widest text-blue-200">MP3 AUDIO</span>
     {src&&<audio key={src} src={src} controls autoPlay={autoPlay} preload={onDuration?'metadata':'none'} aria-label={'Play '+title} onLoadedMetadata={e=>onDuration?.(e.currentTarget.duration)} className="w-full max-w-md" />}
+  </div>;
+}
+
+// Untrusted PDFs are never embedded in the classroom's DOM. The native viewer opens
+// in a separate tab; a server-generated first-page JPEG and original download remain available.
+export function PdfFrame({src,title}:{src?:string;title:string}){
+  const [failed,setFailed]=useState(false);
+  const local=src?.startsWith('blob:');
+  return <div className="w-full h-full min-h-0 flex flex-col items-center justify-center gap-2 bg-[#18181B] text-white p-3 text-center overflow-hidden">
+    {src&&!local&&!failed ? <img key={src} src={src+'?preview=1'} alt={title+' — first page'} onError={()=>setFailed(true)} loading="lazy" className="min-h-0 flex-1 max-w-full object-contain rounded-sm"/> : <div className="flex flex-col items-center justify-center gap-2 min-h-0 flex-1"><FileText className="w-10 h-10 sm:w-12 sm:h-12 text-red-300" strokeWidth={1.5}/><span className="text-xs font-semibold line-clamp-2 break-all">{title}</span><span className="text-[10px] tracking-widest text-red-300">PDF DOCUMENT</span></div>}
+    {src&&<div className="flex flex-wrap justify-center gap-2 shrink-0"><a href={src} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-md bg-white text-zinc-900 px-3 py-2 text-xs font-semibold"><ExternalLink className="w-3.5 h-3.5"/> Open PDF</a>{!local&&<a href={src+'?download=1'} className="inline-flex items-center gap-1.5 rounded-md border border-white/25 px-3 py-2 text-xs font-medium"><Download className="w-3.5 h-3.5"/> Save PDF</a>}</div>}
   </div>;
 }

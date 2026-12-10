@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Film,
   Music2,
+  FileText,
   Maximize2,
   MessageSquare,
   Minimize2,
@@ -15,7 +16,7 @@ import type { AuthUser, CommentItem, MediaSubmission } from '../types';
 import { formatFileSize, formatRelativeTime } from '../lib/classroomStore';
 import { GoogleBadgeAvatar } from './GoogleBadgeAvatar';
 import { CommentThread } from './CommentThread';
-import { AudioFrame, ResilientImage } from './MediaFrame';
+import { AudioFrame, PdfFrame, ResilientImage } from './MediaFrame';
 
 type VendorFullscreenElement = HTMLElement & {
   webkitRequestFullscreen?: () => Promise<void> | void;
@@ -343,7 +344,7 @@ export function FullscreenCinemaViewer({
             )}
 
             <div className="w-full h-full flex items-center justify-center max-w-[1600px]">
-              {current.mediaType === 'audio' ? <AudioFrame key={current.id} src={current.mediaUrl} title={current.title} autoPlay /> : current.mediaType === 'video' ? (
+              {current.mediaType === 'pdf' ? <PdfFrame key={current.id} src={current.mediaUrl} title={current.title} /> : current.mediaType === 'audio' ? <AudioFrame key={current.id} src={current.mediaUrl} title={current.title} autoPlay /> : current.mediaType === 'video' ? (
                 <video
                   key={current.id}
                   ref={videoRef}
@@ -392,7 +393,7 @@ export function FullscreenCinemaViewer({
                 <div className="flex items-center gap-2 text-xs text-zinc-400 flex-wrap mt-0.5">
                   <span className="text-zinc-200 font-medium">{current.uploaderName}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{current.mediaType === 'audio' ? 'MP3' : current.mediaType === 'video' ? 'Video' : 'Image'}</span>
+                  <span>{current.mediaType === 'pdf' ? 'PDF' : current.mediaType === 'audio' ? 'MP3' : current.mediaType === 'video' ? 'Video' : 'Image'}</span>
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">{formatFileSize(current.fileSize)}</span>
                   <span aria-hidden="true">·</span>
@@ -435,7 +436,7 @@ export function FullscreenCinemaViewer({
                       }`}
                       title={`${item.title} — ${item.uploaderName}`}
                     >
-                      {item.mediaType === 'audio' ? <div className="w-full h-full bg-blue-950 flex items-center justify-center text-blue-200"><Music2 className="w-4 h-4" /></div> : item.mediaType === 'video' ? (
+                      {item.mediaType === 'pdf' ? <div className="w-full h-full bg-zinc-900 flex items-center justify-center text-red-300"><FileText className="w-4 h-4" /></div> : item.mediaType === 'audio' ? <div className="w-full h-full bg-blue-950 flex items-center justify-center text-blue-200"><Music2 className="w-4 h-4" /></div> : item.mediaType === 'video' ? (
                         <div className="w-full h-full bg-zinc-900 flex items-center justify-center text-zinc-300">
                           <Film className="w-4 h-4" />
                         </div>

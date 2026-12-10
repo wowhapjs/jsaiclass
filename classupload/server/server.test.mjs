@@ -131,6 +131,32 @@ test('auth, upload, content validation, persistence, range, ownership and soft-d
   assert.ok(audioFound);
   assert.equal((await api('/uploads/'+audio.id,{method:'DELETE',headers:headers(owner)})).status,200);
   await waitPreview(p=>p.thumbnailUrl?.endsWith(item.id));
+  // Build a minimal valid one-page PDF with correct xref offsets; no external fixtures.
+  const objs=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R >>','<< /Length 26 >>\nstream\n0 0 1 rg 20 20 100 80 re f\nendstream'];
+  let pdfText='%PDF-1.4\n';const offsets=[];
+  for(const [i,obj] of objs.entries()){offsets.push(Buffer.byteLength(pdfText));pdfText+=(i+1)+' 0 obj\n'+obj+'\nendobj\n';}
+  const xref=Buffer.byteLength(pdfText);pdfText+='xref\n0 5\n0000000000 65535 f \n'+offsets.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';
+  const pdf=Buffer.from(pdfText);
+  assert.equal((await upload(png,'application/pdf')).status,415);
+  assert.equal((await upload(Buffer.from('%PDF-1.4 fake'),'application/pdf')).status,415);
+  const pdfMeta=Buffer.from(JSON.stringify({projectId:'demo',title:'Document',description:'',fileName:'lesson.pdf',uploadId:'test-pdf'})).toString('base64');
+  const pdfResult=await api('/uploads',{method:'POST',headers:{...headers(owner),'Content-Type':'application/pdf','X-Upload-Metadata':pdfMeta},body:pdf});assert.equal(pdfResult.status,201);
+  const doc=await pdfResult.json();assert.equal(doc.mediaType,'pdf');assert.equal(doc.mimeType,'application/pdf');
+  const docPreview=await waitPreview(p=>p.thumbnailUrl?.endsWith(doc.id));assert.equal(docPreview.thumbnailMediaType,'pdf');
+  const docUrl=origin.replace('/classupload','')+doc.mediaUrl;
+  const docList=await api('/uploads',{headers:headers(owner)});const docCookie=docList.headers.get('set-cookie').split(';')[0];
+  assert.equal((await fetch(docUrl)).status,401);
+  assert.equal((await fetch(docUrl+'?preview=1')).status,401);
+  const docCover=await fetch(docUrl+'?preview=1',{headers:{Cookie:docCookie}});assert.equal(docCover.status,200);assert.equal(docCover.headers.get('content-type'),'image/jpeg');
+  assert.deepEqual(Buffer.from(await docCover.arrayBuffer()).subarray(0,3),Buffer.from([255,216,255]));
+  const docRange=await fetch(docUrl,{headers:{Cookie:docCookie,Range:'bytes=0-7'}});assert.equal(docRange.status,206);assert.equal(docRange.headers.get('content-type'),'application/pdf');assert.match(docRange.headers.get('content-disposition'),/^inline/);assert.deepEqual(Buffer.from(await docRange.arrayBuffer()),pdf.subarray(0,8));
+  const docDownload=await fetch(docUrl+'?download=1',{headers:{Cookie:docCookie}});assert.equal(docDownload.status,200);assert.match(docDownload.headers.get('content-disposition'),/^attachment.*lesson\.pdf/);assert.deepEqual(Buffer.from(await docDownload.arrayBuffer()),pdf);
+  const docReady=await api('/project-archives/demo',{method:'POST',headers:headers(lecturer)});assert.equal(docReady.status,200);assert.equal((await docReady.json()).count,2);
+  const docZip=await api('/project-archives/demo',{headers:{Cookie:docReady.headers.get('set-cookie').split(';')[0]}});assert.equal(docZip.status,200);
+  const docBytes=Buffer.from(await docZip.arrayBuffer());let docPos=docBytes.readUInt32LE(docBytes.length-6);let docFound=false;
+  for(let i=0;i<2;i++){const n=docBytes.readUInt16LE(docPos+28),x=docBytes.readUInt16LE(docPos+30),c=docBytes.readUInt16LE(docPos+32);const name=docBytes.subarray(docPos+46,docPos+46+n).toString('utf8');if(name.endsWith('_02.pdf')){const loc=docBytes.readUInt32LE(docPos+42),start=loc+30+docBytes.readUInt16LE(loc+26)+docBytes.readUInt16LE(loc+28);assert.deepEqual(inflateRawSync(docBytes.subarray(start,start+docBytes.readUInt32LE(docPos+20))),pdf);docFound=true;}docPos+=46+n+x+c;}assert.ok(docFound);
+  assert.equal((await api('/uploads/'+doc.id,{method:'DELETE',headers:headers(owner)})).status,200);
+  await waitPreview(p=>p.thumbnailUrl?.endsWith(item.id));
   const listing=await api('/uploads',{headers:headers(other)});assert.equal(listing.status,200);assert.equal((await listing.json()).length,1);const c=listing.headers.get('set-cookie').split(';')[0];
   assert.equal((await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`)).status,401);
   const range=await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`,{headers:{Cookie:c,Range:'bytes=0-7'}});assert.equal(range.status,206);assert.deepEqual(Buffer.from(await range.arrayBuffer()),png.subarray(0,8));

@@ -2,8 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Check, Copy, Maximize2, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { CommentItem, MediaSubmission, ProjectItem } from '../types';
 import { sanitizeSlug } from '../lib/classroomStore';
-import { AudioFrame, ResilientImage } from './MediaFrame';
-import { Film, Music2 } from 'lucide-react';
+import { AudioFrame, PdfFrame, ResilientImage } from './MediaFrame';
+import { Film, Music2, FileText } from 'lucide-react';
 import { ProjectVisibilityToggle } from './ProjectVisibilityToggle';
 
 interface HomePageProps {
@@ -69,7 +69,7 @@ export function HomePage({
           </h1>
           <p className="text-sm sm:text-[15px] text-[#52525B] leading-relaxed">
             {isLecturer
-              ? 'Create class projects, copy direct student URLs, and watch submitted images, videos and MP3 music in fullscreen.'
+              ? 'Create class projects, copy direct student URLs, and watch submitted images, videos, MP3 music and PDF documents in fullscreen.'
               : 'Select a project or enter a project URL name to upload your work and join the discussion.'}
           </p>
         </div>
@@ -171,6 +171,7 @@ export function HomePage({
               const videoCount = projSubs.filter((s) => s.mediaType === 'video').length;
               const imageCount = projSubs.filter((s) => s.mediaType === 'image').length;
               const audioCount = projSubs.filter((s) => s.mediaType === 'audio').length;
+              const pdfCount = projSubs.filter((s) => s.mediaType === 'pdf').length;
               const targetPath = isLecturer
                 ? `/lecturer/${project.slug}`
                 : `/student/${project.slug}`;
@@ -288,11 +289,11 @@ export function HomePage({
                       <div className="pt-4 border-t border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-2 text-xs text-[#71717A] tabular-nums">
                           <span>{projSubs.length} works</span>
-                          {(imageCount > 0 || videoCount > 0 || audioCount > 0) && (
+                          {(imageCount > 0 || videoCount > 0 || audioCount > 0 || pdfCount > 0) && (
                             <>
                               <span aria-hidden="true">·</span>
                               <span>
-                                {imageCount} img / {videoCount} vid / {audioCount} mp3
+                                {imageCount} img / {videoCount} vid / {audioCount} mp3 / {pdfCount} pdf
                               </span>
                             </>
                           )}
@@ -347,7 +348,8 @@ function ProjectCover({project}:{project:ProjectItem}) {
   const cls='w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]';
   return <>
     {thumbnail ? <img key={thumbnail} src={thumbnail} alt={project.title+' submission preview'} loading="lazy" decoding="async" referrerPolicy="no-referrer" className={cls} onError={()=>setFailedUrl(thumbnail)} /> :
-      project.thumbnailMediaType==='audio' ? <AudioFrame title={project.title} /> : <ResilientImage key={project.coverUrl} src={project.coverUrl} alt={project.title} title={project.title} dark className={cls} />}
+      project.thumbnailMediaType==='pdf' ? <PdfFrame title={project.title} /> : project.thumbnailMediaType==='audio' ? <AudioFrame title={project.title} /> : <ResilientImage key={project.coverUrl} src={project.coverUrl} alt={project.title} title={project.title} dark className={cls} />}
+    {thumbnail && project.thumbnailMediaType==='pdf' && <span className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-md bg-black/70 text-white px-2 py-1 text-xs font-medium"><FileText className="w-3.5 h-3.5" /> PDF</span>}
     {thumbnail && project.thumbnailMediaType==='audio' && <span className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-md bg-black/70 text-white px-2 py-1 text-xs font-medium"><Music2 className="w-3.5 h-3.5" /> MP3</span>}
     {thumbnail && project.thumbnailMediaType==='video' && <span className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-md bg-black/70 text-white px-2 py-1 text-xs font-medium"><Film className="w-3.5 h-3.5" /> Video</span>}
   </>;

@@ -20,12 +20,12 @@ import {
 import type { AuthUser, CommentItem, MediaSubmission, ProjectItem } from '../types';
 import { formatFileSize, formatRelativeTime } from '../lib/classroomStore';
 import { GoogleBadgeAvatar, GoogleLogoSvg } from './GoogleBadgeAvatar';
-import { AudioFrame, ResilientImage } from './MediaFrame';
+import { AudioFrame, PdfFrame, ResilientImage } from './MediaFrame';
 import { UploadPanel } from './UploadPanel';
 import { CommentThread } from './CommentThread';
 import { ProjectVisibilityToggle } from './ProjectVisibilityToggle';
 
-type MediaFilter = 'all' | 'video' | 'image' | 'audio';
+type MediaFilter = 'all' | 'video' | 'image' | 'audio' | 'pdf';
 type SortKey = 'newest' | 'oldest' | 'comments' | 'author';
 
 interface ProjectDetailPageProps {
@@ -124,6 +124,7 @@ export function ProjectDetailPage({
   const videoCount = submissions.filter((s) => s.mediaType === 'video').length;
   const imageCount = submissions.filter((s) => s.mediaType === 'image').length;
   const audioCount = submissions.filter((s) => s.mediaType === 'audio').length;
+  const pdfCount = submissions.filter((s) => s.mediaType === 'pdf').length;
 
   const activeDetailSubmission = useMemo(
     () => submissions.find((s) => s.id === detailSubmissionId) || null,
@@ -221,7 +222,7 @@ export function ProjectDetailPage({
               )}
 
               {onDownloadAll && (
-                <button type="button" onClick={()=>void handleDownload()} disabled={savingAll||serverLoading||!submissions.length} title="Save every original image, video and MP3 in this project as a ZIP"
+                <button type="button" onClick={()=>void handleDownload()} disabled={savingAll||serverLoading||!submissions.length} title="Save every original image, video, MP3 and PDF in this project as a ZIP"
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium bg-white border border-[#D4D4D8] text-[#111113] rounded-lg hover:bg-[#EFEFEC] transition-colors whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed">
                   <Download className="w-4 h-4 text-[#52525B]" />{savingAll?'Preparing…':'Save All As'}
                 </button>
@@ -247,7 +248,7 @@ export function ProjectDetailPage({
       {isLecturer && !user && (
         <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-xl bg-white border border-[#E4E4E7]">
           <p className="text-xs sm:text-sm text-[#52525B]">
-            Sign in with Google to sync all student images, videos and MP3 files uploaded to the class server.
+            Sign in with Google to sync all student images, videos, MP3 and PDF files uploaded to the class server.
           </p>
           <button
             type="button"
@@ -291,6 +292,7 @@ export function ProjectDetailPage({
                   { id: 'video', label: `Videos ${videoCount}` },
                   { id: 'image', label: `Images ${imageCount}` },
                   { id: 'audio', label: `MP3 ${audioCount}` },
+                  { id: 'pdf', label: `PDF ${pdfCount}` },
                 ] as const
               ).map((tab) => (
                 <button
@@ -340,8 +342,8 @@ export function ProjectDetailPage({
             </p>
             <p className="text-sm text-[#52525B] max-w-md mx-auto leading-relaxed">
               {isLecturer
-                ? `Share /classupload/student/${project.slug} with your students so they can upload images, videos and MP3 files.`
-                : 'Select an image, video or MP3 file above to upload the first submission for this project.'}
+                ? `Share /classupload/student/${project.slug} with your students so they can upload images, videos, MP3 and PDF files.`
+                : 'Select an image, video, MP3 or PDF file above to upload the first submission for this project.'}
             </p>
           </div>
         ) : isLecturer ? (
@@ -360,7 +362,7 @@ export function ProjectDetailPage({
                   className="group bg-white border border-[#E4E4E7] rounded-2xl overflow-hidden flex flex-col hover:border-[#A1A1AA] transition-colors"
                 >
                   <div className="relative aspect-[16/10] bg-[#050505] overflow-hidden">
-                    {item.mediaType === 'audio' ? <AudioFrame src={item.mediaUrl} title={item.title} /> : item.mediaType === 'video' ? (
+                    {item.mediaType === 'pdf' ? <PdfFrame key={item.id} src={item.mediaUrl} title={item.title} /> : item.mediaType === 'audio' ? <AudioFrame src={item.mediaUrl} title={item.title} /> : item.mediaType === 'video' ? (
                       <video
                         src={item.mediaUrl}
                         muted
@@ -378,7 +380,7 @@ export function ProjectDetailPage({
                       />
                     )}
 
-                    {item.mediaType !== 'audio' && <button
+                    {item.mediaType !== 'audio' && item.mediaType !== 'pdf' && <button
                       type="button"
                       onClick={() => openCinemaForSubmission(item.id, false)}
                       aria-label={`View ${item.title}`}
@@ -411,7 +413,7 @@ export function ProjectDetailPage({
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2 text-xs text-[#71717A]">
                         <span className="tabular-nums">
-                          {item.mediaType === 'audio' ? 'MP3' : item.mediaType === 'video' ? 'Video' : 'Image'}
+                          {item.mediaType === 'pdf' ? 'PDF' : item.mediaType === 'audio' ? 'MP3' : item.mediaType === 'video' ? 'Video' : 'Image'}
                           {' · '}
                           {formatFileSize(item.fileSize)}
                           {' · '}
@@ -521,7 +523,7 @@ export function ProjectDetailPage({
                   className="bg-white border border-[#E4E4E7] rounded-2xl overflow-hidden flex flex-col"
                 >
                   <div className="relative aspect-[16/10] bg-[#050505] overflow-hidden">
-                    {item.mediaType === 'audio' ? <AudioFrame src={item.mediaUrl} title={item.title} /> : item.mediaType === 'video' ? (
+                    {item.mediaType === 'pdf' ? <PdfFrame key={item.id} src={item.mediaUrl} title={item.title} /> : item.mediaType === 'audio' ? <AudioFrame src={item.mediaUrl} title={item.title} /> : item.mediaType === 'video' ? (
                       <video
                         src={item.mediaUrl}
                         controls
@@ -560,7 +562,7 @@ export function ProjectDetailPage({
                             {item.uploaderName}
                           </p>
                           <p className="text-[11px] text-[#71717A] tabular-nums">
-                            {item.mediaType === 'audio' ? 'MP3' : item.mediaType === 'video' ? 'Video' : 'Image'}
+                            {item.mediaType === 'pdf' ? 'PDF' : item.mediaType === 'audio' ? 'MP3' : item.mediaType === 'video' ? 'Video' : 'Image'}
                             {' · '}
                             {formatFileSize(item.fileSize)}
                             {' · '}
@@ -701,7 +703,7 @@ export function ProjectDetailPage({
           <div className="w-full max-w-6xl max-h-[92vh] bg-white rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 shadow-2xl border border-[#E4E4E7]">
             <div className="lg:col-span-7 bg-[#050505] flex flex-col justify-between min-h-[260px] lg:min-h-[560px]">
               <div className="flex-1 flex items-center justify-center p-4 sm:p-6 overflow-hidden">
-                {activeDetailSubmission.mediaType === 'audio' ? <AudioFrame src={activeDetailSubmission.mediaUrl} title={activeDetailSubmission.title} /> : activeDetailSubmission.mediaType === 'video' ? (
+                {activeDetailSubmission.mediaType === 'pdf' ? <PdfFrame key={activeDetailSubmission.id} src={activeDetailSubmission.mediaUrl} title={activeDetailSubmission.title} /> : activeDetailSubmission.mediaType === 'audio' ? <AudioFrame src={activeDetailSubmission.mediaUrl} title={activeDetailSubmission.title} /> : activeDetailSubmission.mediaType === 'video' ? (
                   <video
                     src={activeDetailSubmission.mediaUrl}
                     controls
@@ -748,7 +750,7 @@ export function ProjectDetailPage({
                       {activeDetailSubmission.uploaderName}
                     </p>
                     <p className="text-[11px] text-[#71717A] tabular-nums">
-                      {activeDetailSubmission.mediaType === 'audio' ? 'MP3' : activeDetailSubmission.mediaType === 'video' ? 'Video' : 'Image'}
+                      {activeDetailSubmission.mediaType === 'pdf' ? 'PDF' : activeDetailSubmission.mediaType === 'audio' ? 'MP3' : activeDetailSubmission.mediaType === 'video' ? 'Video' : 'Image'}
                       {' · '}
                       {formatFileSize(activeDetailSubmission.fileSize)}
                       {' · '}

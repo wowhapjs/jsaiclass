@@ -26,7 +26,7 @@ export function startServerMediaUpload(params: {projectId: string; file: File; m
       x.open('POST', API + '/uploads');
       x.timeout = 15 * 60 * 1000;
       x.setRequestHeader('Authorization', `Bearer ${t}`);
-      x.setRequestHeader('Content-Type', params.mediaType === 'audio' ? 'audio/mpeg' : params.file.type);
+      x.setRequestHeader('Content-Type', params.mediaType === 'pdf' ? 'application/pdf' : params.mediaType === 'audio' ? 'audio/mpeg' : params.file.type);
       x.setRequestHeader('X-Upload-Metadata', btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({projectId: params.projectId, title: params.title, description: params.description, fileName: params.file.name, uploadId: params.uploadId})))));
       x.upload.onprogress = e => params.onProgress({percent: Math.min(99,Math.round(100*e.loaded/params.file.size)),bytesTransferred:e.loaded,totalBytes:params.file.size});
       x.onerror = () => reject(new Error('Upload connection failed.'));

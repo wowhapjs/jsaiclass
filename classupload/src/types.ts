@@ -1,5 +1,5 @@
 export type SiteSection = 'portal' | 'lecturer' | 'student';
-export type MediaType = 'image' | 'video' | 'audio';
+export type MediaType = 'image' | 'video' | 'audio' | 'pdf';
 export type SubmissionSource = 'server';
 
 export interface AuthUser {
