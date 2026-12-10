@@ -48,9 +48,9 @@ services:
     security_opt:
       - no-new-privileges:true
   classupload:
-    # Prebuilt and tested from source commit 446153934dacaa9a4ad604de45d75496ba0c11e1.
+    # Prebuilt and tested from source commit cb5be185c0e05e4497c042aa8ff6bafd09d310a9.
     # Build and verify the versioned local image before running site-deploy; see classupload/DEPLOY.md.
-    image: jsaiclass-classupload:release-4461539
+    image: jsaiclass-classupload:release-cb5be18
     pull_policy: never
     restart: unless-stopped
     environment:
