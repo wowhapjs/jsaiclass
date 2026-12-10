@@ -5,6 +5,7 @@ import {
   Film,
   Music2,
   FileText,
+  Star,
   Maximize2,
   MessageSquare,
   Minimize2,
@@ -66,6 +67,7 @@ interface FullscreenCinemaViewerProps {
   onRequestSignIn: () => void;
   onRecommend:(submission:MediaSubmission)=>void;
   recommendationBusy:boolean;
+  showRecommendationCounts?:boolean;
   onClose: () => void;
 }
 
@@ -80,7 +82,7 @@ export function FullscreenCinemaViewer({
   onAddComment,
   onDeleteComment,
   onRequestSignIn,
-  onRecommend,recommendationBusy,
+  onRecommend,recommendationBusy,showRecommendationCounts=false,
   onClose,
 }: FullscreenCinemaViewerProps) {
   const [index, setIndex] = useState(
@@ -403,6 +405,7 @@ export function FullscreenCinemaViewer({
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">{formatRelativeTime(current.createdAt)}</span>
                   <span>· Class server</span>
+                  {showRecommendationCounts&&<span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 px-2.5 py-1 text-amber-200 font-semibold tabular-nums"><Star className="w-4 h-4 fill-amber-400 text-amber-400"/>{typeof current.recommendationCount==='number'?current.recommendationCount.toLocaleString()+' stars':'—'}</span>}
                 </div>
                 {current.description && (
                   <p className="text-xs text-zinc-400 mt-1.5 line-clamp-2 max-w-3xl leading-relaxed">

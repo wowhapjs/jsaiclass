@@ -467,6 +467,7 @@ function AppContent() {
         {route.kind === 'lecturer-project' && activeProject && (
           <ProjectDetailPage
             mode="lecturer"
+            showRecommendationCounts={canToggleVisibility}
             project={activeProject}
             isVirtualProject={isVirtualProject}
             submissions={activeSubmissions}
@@ -592,6 +593,7 @@ function AppContent() {
           allComments={activeComments}
           user={user}
           canModerate={section === 'lecturer'}
+          showRecommendationCounts={canToggleVisibility}
           onRecommend={handleRecommend}
           recommendationBusy={recommendationBusy}
           onAddComment={handleAddComment}

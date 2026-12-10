@@ -8,6 +8,7 @@ import {
   Download,
   FolderInput,
   Search,
+  Star,
   Film,
   Music2,
   Maximize2,
@@ -26,7 +27,7 @@ import { CommentThread } from './CommentThread';
 import { ProjectVisibilityToggle } from './ProjectVisibilityToggle';
 
 type MediaFilter = 'all' | 'video' | 'image' | 'audio' | 'pdf' | 'text';
-type SortKey = 'newest' | 'oldest' | 'comments' | 'author';
+type SortKey = 'newest' | 'oldest' | 'comments' | 'author' | 'stars';
 
 interface ProjectDetailPageProps {
   mode: 'lecturer' | 'student';
@@ -49,6 +50,7 @@ interface ProjectDetailPageProps {
   onUploaded: (submission: MediaSubmission) => void;
   onRecommend:(submission:MediaSubmission)=>void;
   recommendationBusy:boolean;
+  showRecommendationCounts?:boolean;
   onDeleteSubmission: (submission: MediaSubmission) => void;
   onOpenCinema: (index: number, autoFullscreen: boolean) => void;
   onAddComment: (
@@ -79,14 +81,14 @@ export function ProjectDetailPage({
   onDownloadAll,
   onRequestSignIn,
   onUploaded,
-  onRecommend,recommendationBusy,
+  onRecommend,recommendationBusy,showRecommendationCounts=false,
   onDeleteSubmission,
   onOpenCinema,
   onAddComment,
   onDeleteComment,
 }: ProjectDetailPageProps) {
   const [filter, setFilter] = useState<MediaFilter>('all');
-  const [sortBy, setSortBy] = useState<SortKey>('newest');
+  const [sortBy, setSortBy] = useState<SortKey>(showRecommendationCounts?'stars':'newest');
   const [expandedCommentId, setExpandedCommentId] = useState<string | null>(null);
   const [detailSubmissionId, setDetailSubmissionId] = useState<string | null>(null);
   const [confirmDeleteSubId, setConfirmDeleteSubId] = useState<string | null>(null);
@@ -97,6 +99,8 @@ export function ProjectDetailPage({
   const downloadLock=useRef(false);
 
   const isLecturer = mode === 'lecturer';
+  useEffect(()=>{setSortBy(showRecommendationCounts?'stars':'newest');},[showRecommendationCounts,project.slug]);
+  const topStars=showRecommendationCounts?submissions.reduce((max,item)=>Math.max(max,item.recommendationCount??0),0):0;
 
   const commentCountMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -110,7 +114,9 @@ export function ProjectDetailPage({
     const base =
       filter === 'all' ? submissions : submissions.filter((s) => s.mediaType === filter);
     const list = [...base];
-    if (sortBy === 'newest') {
+    if (sortBy === 'stars' && showRecommendationCounts) {
+      list.sort((a,b)=>(b.recommendationCount??-1)-(a.recommendationCount??-1)||b.createdAt-a.createdAt||a.id.localeCompare(b.id));
+    } else if (sortBy === 'newest') {
       list.sort((a, b) => b.createdAt - a.createdAt);
     } else if (sortBy === 'oldest') {
       list.sort((a, b) => a.createdAt - b.createdAt);
@@ -122,7 +128,7 @@ export function ProjectDetailPage({
       list.sort((a, b) => a.uploaderName.localeCompare(b.uploaderName, 'en'));
     }
     return list;
-  }, [submissions, filter, sortBy, commentCountMap]);
+  }, [submissions, filter, sortBy, commentCountMap, showRecommendationCounts]);
 
   const videoCount = submissions.filter((s) => s.mediaType === 'video').length;
   const imageCount = submissions.filter((s) => s.mediaType === 'image').length;
@@ -328,8 +334,9 @@ export function ProjectDetailPage({
               id="sort-submissions"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
-              className="px-3 py-1.5 text-xs font-medium bg-white border border-[#E4E4E7] rounded-lg text-[#111113] focus:border-[#1D4ED8] focus:outline-none"
+              className="px-3 min-h-11 py-1.5 text-sm font-medium bg-white border border-[#E4E4E7] rounded-lg text-[#111113] focus:border-[#1D4ED8] focus:outline-none"
             >
+              {showRecommendationCounts&&<option value="stars">Most Stars (★)</option>}
               <option value="newest">Newest</option>
               <option value="oldest">Oldest</option>
               <option value="comments">Most Commented</option>
@@ -339,6 +346,11 @@ export function ProjectDetailPage({
         </div>
 
         {user&&<p className="text-xs text-[#52525B]">Recommend one other person's work per project. Tap the star to choose, change or remove your recommendation.</p>}
+        {showRecommendationCounts&&<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[#52525B]" aria-live="polite">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-[#111113]"><Star className="w-4 h-4 fill-amber-400 text-amber-500"/> Student recommendations</span>
+          <span>{submissions.every(s=>typeof s.recommendationCount==='number')?submissions.reduce((sum,s)=>sum+(s.recommendationCount??0),0).toLocaleString()+' total stars':'Syncing star totals…'}</span>
+          {topStars>0&&<span>Top work: {topStars.toLocaleString()} {topStars===1?'star':'stars'}</span>}
+        </div>}
         {/* Empty state */}
         {filteredSubmissions.length === 0 ? (
           <div className="bg-white border border-[#E4E4E7] rounded-2xl p-12 text-center space-y-3">
@@ -409,6 +421,11 @@ export function ProjectDetailPage({
                     </button>}
 
                     {star(item)}
+                    {showRecommendationCounts&&<div className="pointer-events-none absolute bottom-2 right-2 z-10 flex items-center gap-1.5 rounded-full bg-black/85 border border-white/40 text-white px-3 min-h-9 text-sm font-semibold shadow-md tabular-nums" aria-label={typeof item.recommendationCount==='number'?item.recommendationCount+' recommendations':'Recommendation count loading'}>
+                      <Star className="w-4 h-4 fill-amber-400 text-amber-400 shrink-0"/>
+                      {typeof item.recommendationCount==='number'?item.recommendationCount.toLocaleString():'—'}
+                      {topStars>0&&item.recommendationCount===topStars&&<span className="text-xs text-amber-200 border-l border-white/30 pl-1.5">Top</span>}
+                    </div>}
                     {item.mediaType === 'audio' && <span className="pointer-events-none absolute top-3 left-3 w-7 h-7 rounded-full bg-black/70 text-white inline-flex items-center justify-center"><Music2 className="w-3.5 h-3.5" /></span>}
                     {item.mediaType === 'video' && (
                       <span className="pointer-events-none absolute top-3 left-3 w-7 h-7 rounded-full bg-black/70 text-white inline-flex items-center justify-center">
@@ -447,6 +464,7 @@ export function ProjectDetailPage({
                       <h3 className="font-display text-base font-semibold text-[#111113] line-clamp-1">
                         {item.title}
                       </h3>
+                      {showRecommendationCounts&&<p className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#854D0E]"><Star className="w-4 h-4 fill-amber-400 text-amber-500"/>{typeof item.recommendationCount==='number'?item.recommendationCount.toLocaleString()+' '+(item.recommendationCount===1?'recommendation':'recommendations'):'Star count loading…'}</p>
 
                       {item.description && (
                         <p className="text-xs text-[#52525B] line-clamp-2 leading-relaxed">

@@ -21,6 +21,8 @@ const temp = path.join(data,'tmp');
 const visibilityDir = path.join(data,'project-visibility');
 const projectsDir=path.join(data,'projects');
 const votesDir=path.join(data,'recommendations');
+// Index existing atomic vote files once; keep the index in sync after successful writes.
+const voteRecords=new Map();
 for (const dir of [uploads,trash,temp,visibilityDir,projectsDir,votesDir]) await fs.mkdir(dir,{recursive:true,mode:0o700});
 const MiB = 1024*1024;
 const maxTotal = Number(process.env.CLASSUPLOAD_MAX_BYTES || 10*1024**3);
@@ -110,12 +112,30 @@ function voteFile(slug,uid){
   validateSlug(slug);
   return path.join(votesDir,slug+'-'+createHash('sha256').update(uid).digest('hex')+'.json');
 }
-async function readVote(slug,user){
-  let id;
-  try{id=JSON.parse(await fs.readFile(voteFile(slug,user.uid),'utf8')).submissionId;}
-  catch(e){if(e.code==='ENOENT')return null;throw e;}
+async function initializeVotes(){
+  for(const entry of await fs.readdir(votesDir,{withFileTypes:true})){
+    if(!entry.isFile()||!/^([a-z0-9]{1,64})-[a-f0-9]{64}\.json$/.test(entry.name))continue;
+    const record=JSON.parse(await fs.readFile(path.join(votesDir,entry.name),'utf8'));
+    if(typeof record.submissionId!=='string'||!safeId.test(record.submissionId))throw Error('Invalid recommendation record');
+    voteRecords.set(entry.name,record.submissionId);
+  }
+}
+function readVote(slug,user){
+  const id=voteRecords.get(path.basename(voteFile(slug,user.uid)));
   const item=submissionIndex.get(id);
   return item&&item.projectId===slug&&item.uploaderUid!==user.uid?id:null;
+}
+function recommendationCounts(){
+  const counts=new Map();
+  for(const [key,id] of voteRecords){
+    const slug=key.slice(0,key.indexOf('-'));
+    const item=submissionIndex.get(id);
+    // Deleted and moved works must not carry votes from a different project.
+    if(!item||item.projectId!==slug||!projectExists(slug))continue;
+    if(key===path.basename(voteFile(slug,item.uploaderUid)))continue;
+    counts.set(id,(counts.get(id)||0)+1);
+  }
+  return counts;
 }
 async function setVote(slug,user,id){
   await assertVisible(slug,user);
@@ -132,12 +152,17 @@ async function setVote(slug,user,id){
     try{await fs.writeFile(scratch,JSON.stringify({submissionId:id}),{flag:'wx',mode:0o600});await fs.rename(scratch,dest);}
     finally{await fs.unlink(scratch).catch(()=>{});}
   }
+  const key=path.basename(dest);
+  if(id===null)voteRecords.delete(key);else voteRecords.set(key,id);
+  broadcast();
   return {submissionId:id};
 }
 async function visibleItems(user) {
   const items=(await listItems()).filter(item=>projectExists(item.projectId)&&(isLecturer(user)||!hiddenSlugs.has(item.projectId)));
-  const selected=new Map(await Promise.all([...new Set(items.map(i=>i.projectId))].map(async slug=>[slug,await readVote(slug,user)])));
-  return items.map(item=>({...item,recommendedByMe:selected.get(item.projectId)===item.id}));
+  const selected=new Map([...new Set(items.map(i=>i.projectId))].map(slug=>[slug,readVote(slug,user)]));
+  // Totals are lecturer-only; never expose who voted for whom.
+  const counts=isLecturer(user)?recommendationCounts():null;
+  return items.map(item=>({...item,recommendedByMe:selected.get(item.projectId)===item.id,...(counts?{recommendationCount:counts.get(item.id)||0}:{})}));
 }
 async function readProjectBody(req){
   if(Number(req.headers['content-length'])>16384)throw fail(413,'Project data too large.');
@@ -543,5 +568,5 @@ const server=http.createServer(async(req,res)=>{
   throw fail(404,'Not found.');
  }catch(e){if(res.headersSent){res.destroy();return;}const status=typeof e.code==='number'?e.code:500;if(status===500)console.error('classupload request failed:',e.code||e.name);json(res,status,status===500?{error:'Server error.'}:{error:e.message});}
 });
-server.requestTimeout=16*60*1000;server.headersTimeout=30000;await initializeCatalog();
+server.requestTimeout=16*60*1000;server.headersTimeout=30000;await initializeCatalog();await initializeVotes();
 server.listen(Number(process.env.PORT||3000),'0.0.0.0');

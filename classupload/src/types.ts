@@ -39,6 +39,7 @@ export interface MediaSubmission {
   createdAt: number;
   source: SubmissionSource;
   recommendedByMe?: boolean;
+  recommendationCount?: number;
 }
 
 export interface CommentItem {
