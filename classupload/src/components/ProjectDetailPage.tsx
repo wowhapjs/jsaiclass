@@ -421,7 +421,7 @@ export function ProjectDetailPage({
                     </button>}
 
                     {star(item)}
-                    {showRecommendationCounts&&<div className="pointer-events-none absolute bottom-2 right-2 z-10 flex items-center gap-1.5 rounded-full bg-black/85 border border-white/40 text-white px-3 min-h-9 text-sm font-semibold shadow-md tabular-nums" aria-label={typeof item.recommendationCount==='number'?item.recommendationCount+' recommendations':'Recommendation count loading'}>
+                    {showRecommendationCounts&&(item.mediaType==='image'||item.mediaType==='video')&&<div className="pointer-events-none absolute bottom-2 right-2 z-10 flex items-center gap-1.5 rounded-full bg-black/85 border border-white/40 text-white px-3 min-h-9 text-sm font-semibold shadow-md tabular-nums" aria-label={typeof item.recommendationCount==='number'?item.recommendationCount+' recommendations':'Recommendation count loading'}>
                       <Star className="w-4 h-4 fill-amber-400 text-amber-400 shrink-0"/>
                       {typeof item.recommendationCount==='number'?item.recommendationCount.toLocaleString():'—'}
                       {topStars>0&&item.recommendationCount===topStars&&<span className="text-xs text-amber-200 border-l border-white/30 pl-1.5">Top</span>}
@@ -464,7 +464,7 @@ export function ProjectDetailPage({
                       <h3 className="font-display text-base font-semibold text-[#111113] line-clamp-1">
                         {item.title}
                       </h3>
-                      {showRecommendationCounts&&<p className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#854D0E]"><Star className="w-4 h-4 fill-amber-400 text-amber-500"/>{typeof item.recommendationCount==='number'?item.recommendationCount.toLocaleString()+' '+(item.recommendationCount===1?'recommendation':'recommendations'):'Star count loading…'}</p>
+                      {showRecommendationCounts&&<p className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#854D0E]"><Star className="w-4 h-4 fill-amber-400 text-amber-500"/>{typeof item.recommendationCount==='number'?item.recommendationCount.toLocaleString()+' '+(item.recommendationCount===1?'recommendation':'recommendations'):'Star count loading…'}{topStars>0&&item.recommendationCount===topStars&&<span className="ml-1 rounded-md bg-amber-100 text-amber-900 px-2 py-0.5 text-xs">Top</span>}</p>}
 
                       {item.description && (
                         <p className="text-xs text-[#52525B] line-clamp-2 leading-relaxed">
