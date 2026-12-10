@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type {
   AuthUser,
@@ -22,11 +22,12 @@ import {
   saveComments,
 } from './lib/classroomStore';
 import {
+  auth,
   signInWithGoogle,
   signOutUser,
   subscribeAuth,
 } from './lib/firebase';
-import { deleteServerMediaUpload, subscribeServerMediaUploads, clearMediaSession, updateProjectVisibility, subscribeServerProjects, saveServerProject, deleteServerProject, moveServerSubmission, downloadProjectArchive } from './lib/serverMedia';
+import { deleteServerMediaUpload, subscribeServerMediaUploads, clearMediaSession, updateProjectVisibility, subscribeServerProjects, saveServerProject, deleteServerProject, moveServerSubmission, downloadProjectArchive, recommendSubmission } from './lib/serverMedia';
 const BASE = '/classupload';
 const stripBase = (path: string) => path === BASE || path === BASE + '/' ? '/' : path.startsWith(BASE + '/') ? path.slice(BASE.length) : path;
 
@@ -85,6 +86,8 @@ function AppContent() {
   // Site-backed image/video uploads
   const [serverSubmissions, setServerSubmissions] = useState<MediaSubmission[]>([]);
   const [serverLoading, setServerLoading] = useState(false);
+  const recommendLock=useRef(false);
+  const [recommendationBusy,setRecommendationBusy]=useState(false);
 
   // Project catalog is server-owned; old browser storage is retained for one-way import.
   const [catalogSnapshot,setCatalogSnapshot]=useState<{scope:string;items:ProjectItem[]}|null>(null);
@@ -331,6 +334,15 @@ function AppContent() {
   }
 
   // Submission upload & delete
+  async function handleRecommend(item:MediaSubmission){
+    if(!user||user.uid===item.uploaderUid||recommendLock.current)return;
+    const uid=user.uid;recommendLock.current=true;setRecommendationBusy(true);
+    try{
+      const result=await recommendSubmission(item.projectId,item.recommendedByMe?null:item.id);
+      if(auth.currentUser?.uid===uid)setServerSubmissions(prev=>prev.map(s=>s.projectId===item.projectId?{...s,recommendedByMe:s.id===result.submissionId}:s));
+    }catch(e){pushToast(e instanceof Error?e.message:'Could not save recommendation.','error');}
+    finally{recommendLock.current=false;setRecommendationBusy(false);}
+  }
   function handleUploaded(submission: MediaSubmission) {
     setServerSubmissions(prev => [submission, ...prev.filter(s => s.id !== submission.id)]);
     pushToast('Uploaded to class server.', 'success');
@@ -472,6 +484,8 @@ function AppContent() {
             onDownloadAll={canToggleVisibility ? () => handleDownloadAll(activeProject.slug) : undefined}
             onRequestSignIn={() => void handleSignIn()}
             onUploaded={handleUploaded}
+            onRecommend={handleRecommend}
+            recommendationBusy={recommendationBusy}
             onDeleteSubmission={(sub) => void handleDeleteSubmission(sub)}
             onOpenCinema={(initialIndex, autoFullscreen) =>
               setCinemaState({ open: true, initialIndex, autoFullscreen })
@@ -500,6 +514,8 @@ function AppContent() {
             onBack={() => navigate('/student')}
             onRequestSignIn={() => void handleSignIn()}
             onUploaded={handleUploaded}
+            onRecommend={handleRecommend}
+            recommendationBusy={recommendationBusy}
             onDeleteSubmission={(sub) => void handleDeleteSubmission(sub)}
             onOpenCinema={(initialIndex, autoFullscreen) =>
               setCinemaState({ open: true, initialIndex, autoFullscreen })
@@ -576,6 +592,8 @@ function AppContent() {
           allComments={activeComments}
           user={user}
           canModerate={section === 'lecturer'}
+          onRecommend={handleRecommend}
+          recommendationBusy={recommendationBusy}
           onAddComment={handleAddComment}
           onDeleteComment={handleDeleteComment}
           onRequestSignIn={() => void handleSignIn()}

@@ -1,5 +1,5 @@
 export type SiteSection = 'portal' | 'lecturer' | 'student';
-export type MediaType = 'image' | 'video' | 'audio' | 'pdf';
+export type MediaType = 'image' | 'video' | 'audio' | 'pdf' | 'text';
 export type SubmissionSource = 'server';
 
 export interface AuthUser {
@@ -38,6 +38,7 @@ export interface MediaSubmission {
   uploaderPhotoUrl: string;
   createdAt: number;
   source: SubmissionSource;
+  recommendedByMe?: boolean;
 }
 
 export interface CommentItem {

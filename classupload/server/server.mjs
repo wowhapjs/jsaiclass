@@ -2,7 +2,7 @@ import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const runFile=promisify(execFile);
-import { createVerify, randomUUID } from 'node:crypto';
+import { createVerify, randomUUID, createHash } from 'node:crypto';
 import { promises as fs, constants, createReadStream, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
@@ -20,10 +20,11 @@ const trash = path.join(data,'trash');
 const temp = path.join(data,'tmp');
 const visibilityDir = path.join(data,'project-visibility');
 const projectsDir=path.join(data,'projects');
-for (const dir of [uploads,trash,temp,visibilityDir,projectsDir]) await fs.mkdir(dir,{recursive:true,mode:0o700});
+const votesDir=path.join(data,'recommendations');
+for (const dir of [uploads,trash,temp,visibilityDir,projectsDir,votesDir]) await fs.mkdir(dir,{recursive:true,mode:0o700});
 const MiB = 1024*1024;
 const maxTotal = Number(process.env.CLASSUPLOAD_MAX_BYTES || 10*1024**3);
-const formats = {'image/jpeg': ['image',30*MiB], 'image/png':['image',30*MiB], 'image/webp':['image',30*MiB], 'image/gif':['image',30*MiB], 'video/mp4':['video',200*MiB], 'video/webm':['video',200*MiB], 'video/quicktime':['video',200*MiB], 'audio/mpeg':['audio',50*MiB], 'application/pdf':['pdf',50*MiB]};
+const formats = {'image/jpeg': ['image',30*MiB], 'image/png':['image',30*MiB], 'image/webp':['image',30*MiB], 'image/gif':['image',30*MiB], 'video/mp4':['video',200*MiB], 'video/webm':['video',200*MiB], 'video/quicktime':['video',200*MiB], 'audio/mpeg':['audio',50*MiB], 'application/pdf':['pdf',50*MiB], 'text/plain':['text',80*1024]};
 const safeId = /^[a-zA-Z0-9_-]{1,128}$/;
 const safeSlug = /^[a-z0-9]{1,64}$/;
 const cookieName = 'classupload_token';
@@ -105,9 +106,38 @@ async function setHiddenProject(slug,hidden) {
 async function assertVisible(slug,user) {
   if(!projectExists(slug)||(!isLecturer(user)&&hiddenSlugs.has(slug)))throw fail(404,'Project is unavailable.');
 }
+function voteFile(slug,uid){
+  validateSlug(slug);
+  return path.join(votesDir,slug+'-'+createHash('sha256').update(uid).digest('hex')+'.json');
+}
+async function readVote(slug,user){
+  let id;
+  try{id=JSON.parse(await fs.readFile(voteFile(slug,user.uid),'utf8')).submissionId;}
+  catch(e){if(e.code==='ENOENT')return null;throw e;}
+  const item=submissionIndex.get(id);
+  return item&&item.projectId===slug&&item.uploaderUid!==user.uid?id:null;
+}
+async function setVote(slug,user,id){
+  await assertVisible(slug,user);
+  if(id!==null){
+    if(typeof id!=='string'||!safeId.test(id))throw fail(400,'Invalid recommendation.');
+    const item=submissionIndex.get(id);
+    if(!item||item.projectId!==slug)throw fail(404,'Submission is not in this project.');
+    if(item.uploaderUid===user.uid)throw fail(403,'Choose another student’s work.');
+  }
+  const dest=voteFile(slug,user.uid);
+  if(id===null){await fs.unlink(dest).catch(e=>{if(e.code!=='ENOENT')throw e;});}
+  else{
+    const scratch=path.join(votesDir,'.'+randomUUID()+'.tmp');
+    try{await fs.writeFile(scratch,JSON.stringify({submissionId:id}),{flag:'wx',mode:0o600});await fs.rename(scratch,dest);}
+    finally{await fs.unlink(scratch).catch(()=>{});}
+  }
+  return {submissionId:id};
+}
 async function visibleItems(user) {
-  const items=await listItems();
-  return items.filter(item=>projectExists(item.projectId)&&(isLecturer(user)||!hiddenSlugs.has(item.projectId)));
+  const items=(await listItems()).filter(item=>projectExists(item.projectId)&&(isLecturer(user)||!hiddenSlugs.has(item.projectId)));
+  const selected=new Map(await Promise.all([...new Set(items.map(i=>i.projectId))].map(async slug=>[slug,await readVote(slug,user)])));
+  return items.map(item=>({...item,recommendedByMe:selected.get(item.projectId)===item.id}));
 }
 async function readProjectBody(req){
   if(Number(req.headers['content-length'])>16384)throw fail(413,'Project data too large.');
@@ -238,6 +268,7 @@ async function initializeCatalog(){
 async function readItem(id){if(!safeId.test(id))throw fail(404,'Submission not found.');try{return JSON.parse(await fs.readFile(path.join(uploads,id,'meta.json'),'utf8'));}catch(e){if(e.code==='ENOENT')throw fail(404,'Submission not found.');throw e;}}
 async function listItems(){const dirs=await fs.readdir(uploads,{withFileTypes:true});const all=await Promise.all(dirs.filter(d=>d.isDirectory()&&safeId.test(d.name)).map(d=>readItem(d.name).catch(e=>{if(e.code===404)return null;throw e;})));return all.filter(Boolean).sort((a,b)=>b.createdAt-a.createdAt);}
 function validSignature(m,b){
+ if(m==='text/plain')return true; // Validate the entire UTF-8 body below.
  if(m==='application/pdf')return /^%PDF-(?:1\.[0-7]|2\.0)/.test(b.toString('ascii',0,8));
  if(m==='audio/mpeg')return b.length>=4&&(b.toString('ascii',0,3)==='ID3'||(b[0]===255&&(b[1]&0xe0)===0xe0&&(b[1]&0x06)===0x02));
  if(m==='image/jpeg')return b.length>=3&&b.subarray(0,3).equals(Buffer.from([255,216,255]));
@@ -258,7 +289,7 @@ async function validateMp3(file){
 let activeUploads=0, reservedBytes=0;
 async function usage(dir){let sum=0;for(const e of await fs.readdir(dir,{withFileTypes:true})){const p=path.join(dir,e.name); if(e.isDirectory())sum+=await usage(p);else if(e.isFile())sum+=(await fs.stat(p)).size;}return sum;}
 async function upload(req,res,user){
- const mime=req.headers['content-type'];const fmt=Object.hasOwn(formats,mime)?formats[mime]:null;if(!fmt)throw fail(415,'Unsupported image, video, MP3 or PDF format.');
+ const mime=req.headers['content-type'];const fmt=Object.hasOwn(formats,mime)?formats[mime]:null;if(!fmt)throw fail(415,'Unsupported image, video, MP3, PDF or text format.');
  const size=Number(req.headers['content-length']);if(!Number.isSafeInteger(size)||size<1||size>fmt[1])throw fail(413,'File exceeds size limit or has no valid length.');
  let m;try{m=JSON.parse(Buffer.from(req.headers['x-upload-metadata']||'','base64').toString('utf8'));}catch{throw fail(400,'Invalid upload metadata.');}
  if(!m||typeof m.projectId!=='string'||!safeSlug.test(m.projectId)||typeof m.title!=='string'||!m.title.trim()||m.title.length>140||typeof m.description!=='string'||m.description.length>1000||typeof m.fileName!=='string'||!m.fileName||m.fileName.length>255||typeof m.uploadId!=='string'||!safeId.test(m.uploadId))throw fail(400,'Invalid upload details.');
@@ -273,6 +304,12 @@ async function upload(req,res,user){
   const limiter=new Transform({transform(chunk,_,cb){count+=chunk.length;if(count>size||count>fmt[1]){cb(fail(413,'File exceeds size limit.'));return;}if(head.length<32)head=Buffer.concat([head,chunk.subarray(0,32-head.length)]);cb(null,chunk);}});
   await pipeline(req,limiter,createWriteStream(path.join(working,'media'),{flags:'wx',mode:0o600}));
   if(count!==size||!validSignature(mime,head))throw fail(415,'File content does not match the selected media format.');
+  if(mime==='text/plain'){
+    let body;
+    try{body=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await fs.readFile(path.join(working,'media')));}
+    catch{throw fail(415,'Text must be valid UTF-8.');}
+    if(!body.trim()||body.includes('\0')||body.length>20000)throw fail(400,'Enter 1–20,000 characters of plain text.');
+  }
   if(mime==='audio/mpeg')await validateMp3(path.join(working,'media'));
   if(mime==='application/pdf'){
     const file=path.join(working,'media');await validatePdf(file);
@@ -301,7 +338,7 @@ async function moveSubmission(id,from,to){
 // Stream a standard UTF-8 ZIP, with ZIP64 central offsets/counts for large classes.
 // Original media bytes are deflated on the fly. No archive is staged on disk.
 const crcTable=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0;});
-const archiveExt={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','audio/mpeg':'mp3','application/pdf':'pdf'};
+const archiveExt={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','audio/mpeg':'mp3','application/pdf':'pdf','text/plain':'txt'};
 function cleanArchiveName(value,fallback,limit=55){
   const clean=String(value||'').normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,'_').replace(/\s+/gu,' ').trim().replace(/^[. ]+|[. ]+$/gu,'');
   let result=Array.from(clean).slice(0,limit).join('').replace(/[. ]+$/u,'')||fallback;
@@ -398,6 +435,10 @@ async function streamMedia(req,res,id,user,query){
  const range=req.headers.range;
  if(range){const match=/^bytes=(\d*)-(\d*)$/.exec(range);if(!match||(!match[1]&&!match[2])){res.writeHead(416,{'Content-Range':`bytes */${size}`});return res.end();}if(!match[1])start=Math.max(0,size-Number(match[2]));else{start=Number(match[1]);if(match[2])end=Math.min(end,Number(match[2]));}if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start>=size){res.writeHead(416,{'Content-Range':`bytes */${size}`});return res.end();}status=206;}
  const headers={'Content-Type':item.mimeType,'Content-Length':end-start+1,'Accept-Ranges':'bytes','Cache-Control':'private, no-store','Content-Disposition':'inline'};
+ if(item.mimeType==='text/plain'){
+   headers['Content-Type']='text/plain; charset=utf-8';
+   headers['Content-Security-Policy']="default-src 'none'; frame-ancestors 'none'";
+ }
  if(item.mimeType==='application/pdf'){
    const name=cleanArchiveName(item.fileName.replace(/\.pdf$/i,''),'document')+'.pdf';
    const disposition=query.get('download')==='1'?'attachment':'inline';
@@ -481,6 +522,12 @@ const server=http.createServer(async(req,res)=>{
     const body=await readProjectBody(req);
     if(!body||typeof body.from!=='string'||typeof body.to!=='string')throw fail(400,'Choose a destination project.');
     return json(res,200,await serialize(()=>moveSubmission(id,body.from,body.to)));
+  }
+  if(route.startsWith('/recommendations/')&&req.method==='PUT'){
+    const slug=route.slice('/recommendations/'.length);validateSlug(slug);
+    const body=await readProjectBody(req);
+    if(!body||!Object.hasOwn(body,'submissionId'))throw fail(400,'Choose a recommendation.');
+    return json(res,200,await serialize(()=>setVote(slug,user,body.submissionId)));
   }
   if(route==='/uploads'&&req.method==='GET')return json(res,200,await visibleItems(user));
   if(route==='/uploads'&&req.method==='POST')return await upload(req,res,user);

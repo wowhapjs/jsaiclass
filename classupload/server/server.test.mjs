@@ -157,6 +157,28 @@ test('auth, upload, content validation, persistence, range, ownership and soft-d
   for(let i=0;i<2;i++){const n=docBytes.readUInt16LE(docPos+28),x=docBytes.readUInt16LE(docPos+30),c=docBytes.readUInt16LE(docPos+32);const name=docBytes.subarray(docPos+46,docPos+46+n).toString('utf8');if(name.endsWith('_02.pdf')){const loc=docBytes.readUInt32LE(docPos+42),start=loc+30+docBytes.readUInt16LE(loc+26)+docBytes.readUInt16LE(loc+28);assert.deepEqual(inflateRawSync(docBytes.subarray(start,start+docBytes.readUInt32LE(docPos+20))),pdf);docFound=true;}docPos+=46+n+x+c;}assert.ok(docFound);
   assert.equal((await api('/uploads/'+doc.id,{method:'DELETE',headers:headers(owner)})).status,200);
   await waitPreview(p=>p.thumbnailUrl?.endsWith(item.id));
+  // Text-only submissions and one private recommendation per project.
+  const prompt='  Generate a cinematic shot.\n한글 프롬프트 🎬\n  Keep spacing.  ';
+  const txtMeta=Buffer.from(JSON.stringify({projectId:'demo',title:'Prompt',description:'',fileName:'prompt.txt',uploadId:'test-text'})).toString('base64');
+  const textUpload=(data)=>api('/uploads',{method:'POST',headers:{...headers(owner),'Content-Type':'text/plain','X-Upload-Metadata':txtMeta},body:data});
+  assert.equal((await textUpload(Buffer.from([255,254]))).status,415);
+  assert.equal((await textUpload('   ')).status,400);
+  const txtResult=await textUpload(prompt);assert.equal(txtResult.status,201);const txt=await txtResult.json();assert.equal(txt.mediaType,'text');
+  const txtList=await api('/uploads',{headers:headers(other)});const txtCookie=txtList.headers.get('set-cookie').split(';')[0];
+  const txtUrl=origin.replace('/classupload','')+txt.mediaUrl;
+  assert.equal((await fetch(txtUrl)).status,401);
+  const txtBody=await fetch(txtUrl,{headers:{Cookie:txtCookie}});assert.equal(txtBody.status,200);assert.match(txtBody.headers.get('content-type'),/^text\/plain/);assert.equal(await txtBody.text(),prompt);
+  const recommend=(token,id,slug='demo')=>api('/recommendations/'+slug,{method:'PUT',headers:{...headers(token),'Content-Type':'application/json'},body:JSON.stringify({submissionId:id})});
+  const picks=async token=>(await (await api('/uploads',{headers:headers(token)})).json()).filter(x=>x.recommendedByMe).map(x=>x.id);
+  assert.equal((await recommend(owner,txt.id)).status,403);
+  assert.equal((await recommend(other,'missing')).status,404);
+  assert.equal((await recommend(other,txt.id)).status,200);assert.deepEqual(await picks(other),[txt.id]);assert.deepEqual(await picks(owner),[]);
+  assert.equal((await recommend(other,item.id)).status,200);assert.deepEqual(await picks(other),[item.id]);
+  await Promise.all([recommend(other,txt.id),recommend(other,item.id)]);assert.equal((await picks(other)).length,1);
+  assert.equal((await recommend(other,txt.id)).status,200);
+  await stop();await start();assert.deepEqual(await picks(other),[txt.id]);
+  assert.equal((await recommend(other,null)).status,200);assert.deepEqual(await picks(other),[]);
+  assert.equal((await api('/uploads/'+txt.id,{method:'DELETE',headers:headers(owner)})).status,200);
   const listing=await api('/uploads',{headers:headers(other)});assert.equal(listing.status,200);assert.equal((await listing.json()).length,1);const c=listing.headers.get('set-cookie').split(';')[0];
   assert.equal((await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`)).status,401);
   const range=await fetch(`http://127.0.0.1:${port}${item.mediaUrl}`,{headers:{Cookie:c,Range:'bytes=0-7'}});assert.equal(range.status,206);assert.deepEqual(Buffer.from(await range.arrayBuffer()),png.subarray(0,8));

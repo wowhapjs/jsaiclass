@@ -26,7 +26,7 @@ export function startServerMediaUpload(params: {projectId: string; file: File; m
       x.open('POST', API + '/uploads');
       x.timeout = 15 * 60 * 1000;
       x.setRequestHeader('Authorization', `Bearer ${t}`);
-      x.setRequestHeader('Content-Type', params.mediaType === 'pdf' ? 'application/pdf' : params.mediaType === 'audio' ? 'audio/mpeg' : params.file.type);
+      x.setRequestHeader('Content-Type', params.mediaType === 'text' ? 'text/plain' : params.mediaType === 'pdf' ? 'application/pdf' : params.mediaType === 'audio' ? 'audio/mpeg' : params.file.type);
       x.setRequestHeader('X-Upload-Metadata', btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({projectId: params.projectId, title: params.title, description: params.description, fileName: params.file.name, uploadId: params.uploadId})))));
       x.upload.onprogress = e => params.onProgress({percent: Math.min(99,Math.round(100*e.loaded/params.file.size)),bytesTransferred:e.loaded,totalBytes:params.file.size});
       x.onerror = () => reject(new Error('Upload connection failed.'));
@@ -140,4 +140,8 @@ export async function downloadProjectArchive(slug:string):Promise<number>{
   link.href=API+endpoint;link.download=ready.filename;
   document.body.appendChild(link);link.click();link.remove();
   return ready.count;
+}
+
+export async function recommendSubmission(slug:string,submissionId:string|null):Promise<{submissionId:string|null}>{
+  return (await request('/recommendations/'+encodeURIComponent(slug),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({submissionId})})).json();
 }

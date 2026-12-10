@@ -4,6 +4,7 @@ import {
   Film,
   Music2,
   FileText,
+  Type,
   Image as ImageIcon,
   Upload,
   X,
@@ -29,6 +30,7 @@ export function UploadPanel({
   onUploaded,
 }: UploadPanelProps) {
   const [mediaType, setMediaType] = useState<MediaType>('image');
+  const [prompt,setPrompt]=useState('');
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [mediaMeta, setMediaMeta] = useState<string>('');
@@ -118,7 +120,9 @@ export function UploadPanel({
       onRequestSignIn();
       return;
     }
-    if (!file) {
+    if (mediaType==='text'&&!prompt.trim()){setErrorMessage('Enter your prompt or text.');return;}
+    const uploadFile=mediaType==='text'?new File([prompt],'prompt.txt',{type:'text/plain'}):file;
+    if (!uploadFile) {
       setErrorMessage(`Please select ${mediaType === 'pdf' ? 'a PDF' : mediaType === 'audio' ? 'an MP3 audio' : mediaType === 'video' ? 'a video' : 'an image'} file to upload.`);
       return;
     }
@@ -136,7 +140,7 @@ export function UploadPanel({
     const uploadId = createSafeId('media');
     const handle = startServerMediaUpload({
       projectId,
-      file,
+      file:uploadFile,
       mediaType,
       title: cleanTitle,
       description: description.trim(),
@@ -155,6 +159,7 @@ export function UploadPanel({
       setUploading(false);
       setTitle('');
       setDescription('');
+      setPrompt('');
       clearSelectedFile();
       onUploaded(submission);
     } catch (err) {
@@ -186,7 +191,7 @@ export function UploadPanel({
   return (
     <section
       id="student-upload-studio"
-      className="bg-white border border-[#E4E4E7] rounded-2xl p-6 sm:p-8"
+      className="bg-white border border-[#E4E4E7] rounded-2xl p-4 sm:p-8"
     >
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-[#E4E4E7]">
         <div>
@@ -195,7 +200,7 @@ export function UploadPanel({
             Upload Your Work
           </h2>
           <p className="text-sm text-[#52525B] mt-1">
-            Choose an image, video, MP3 music file, or PDF document to submit to this project.
+            Submit an image, video, MP3, PDF or text-only AI prompt.
           </p>
         </div>
 
@@ -210,7 +215,7 @@ export function UploadPanel({
             aria-selected={mediaType === 'image'}
             disabled={uploading}
             onClick={() => handleSwitchMediaType('image')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-3.5 min-h-11 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               mediaType === 'image'
                 ? 'bg-white text-[#111113] shadow-xs'
                 : 'text-[#52525B] hover:text-[#111113]'
@@ -225,7 +230,7 @@ export function UploadPanel({
             aria-selected={mediaType === 'video'}
             disabled={uploading}
             onClick={() => handleSwitchMediaType('video')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-3.5 min-h-11 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               mediaType === 'video'
                 ? 'bg-white text-[#111113] shadow-xs'
                 : 'text-[#52525B] hover:text-[#111113]'
@@ -235,13 +240,14 @@ export function UploadPanel({
             Video
           </button>
           <button type="button" role="tab" aria-selected={mediaType==='audio'} disabled={uploading} onClick={()=>handleSwitchMediaType('audio')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${mediaType==='audio'?'bg-white text-[#111113] shadow-xs':'text-[#52525B] hover:text-[#111113]'} disabled:opacity-40`}>
+            className={`inline-flex items-center gap-1.5 px-3.5 min-h-11 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${mediaType==='audio'?'bg-white text-[#111113] shadow-xs':'text-[#52525B] hover:text-[#111113]'} disabled:opacity-40`}>
             <Music2 className="w-3.5 h-3.5" /> MP3
           </button>
           <button type="button" role="tab" aria-selected={mediaType==='pdf'} disabled={uploading} onClick={()=>handleSwitchMediaType('pdf')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${mediaType==='pdf'?'bg-white text-[#111113] shadow-xs':'text-[#52525B] hover:text-[#111113]'} disabled:opacity-40`}>
+            className={`inline-flex items-center gap-1.5 px-3.5 min-h-11 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${mediaType==='pdf'?'bg-white text-[#111113] shadow-xs':'text-[#52525B] hover:text-[#111113]'} disabled:opacity-40`}>
             <FileText className="w-3.5 h-3.5" /> PDF
           </button>
+          <button type="button" role="tab" aria-selected={mediaType==='text'} disabled={uploading} onClick={()=>handleSwitchMediaType('text')} className={`inline-flex items-center gap-1.5 px-3.5 min-h-11 text-xs font-medium rounded-md transition-colors ${mediaType==='text'?'bg-white text-[#111113] shadow-xs':'text-[#52525B] hover:text-[#111113]'}`}><Type className="w-4 h-4"/> Text / Prompt</button>
         </div>
       </div>
 
@@ -271,6 +277,11 @@ export function UploadPanel({
         <form onSubmit={handleSubmit} className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left: Dropzone & live preview */}
           <div className="lg:col-span-6">
+            {mediaType==='text' ? <div className="space-y-2">
+              <label htmlFor="upload-prompt" className="text-sm font-semibold text-[#111113]">Prompt / Text <span className="text-red-600">*</span></label>
+              <textarea id="upload-prompt" rows={10} value={prompt} onChange={e=>setPrompt(e.target.value)} disabled={uploading} maxLength={20000} placeholder="Paste or type your AI prompt here. No attachment needed." className="w-full min-h-[220px] resize-y p-3 text-base leading-relaxed bg-[#F7F7F5] border border-[#E4E4E7] rounded-xl focus:border-[#1D4ED8] focus:outline-none"/>
+              <p className="text-xs text-[#71717A] text-right">{prompt.length.toLocaleString()} / 20,000</p>
+            </div> : <>
             <input
               ref={fileInputRef}
               type="file"
@@ -374,6 +385,7 @@ export function UploadPanel({
                 </div>
               </div>
             )}
+            </>}
           </div>
 
           {/* Right: Metadata inputs & submit */}
@@ -432,7 +444,7 @@ export function UploadPanel({
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-[#111113]">Uploading to Class Server...</span>
                   <span className="font-mono tabular-nums text-[#52525B]">
-                    {progress}% ({formatFileSize(transferred)} / {formatFileSize(file?.size || 0)})
+                    {progress}% ({formatFileSize(transferred)} / {formatFileSize(mediaType==='text'?new TextEncoder().encode(prompt).length:file?.size || 0)})
                   </span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-[#E4E4E7] overflow-hidden">
@@ -466,11 +478,11 @@ export function UploadPanel({
               ) : (
                 <button
                   type="submit"
-                  disabled={!file || !title.trim()}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#1D4ED8] text-white rounded-lg hover:bg-[#1E40AF] disabled:opacity-40 transition-colors whitespace-nowrap"
+                  disabled={(mediaType==='text'?!prompt.trim():!file) || !title.trim()}
+                  className="inline-flex items-center gap-2 px-5 min-h-11 py-2.5 text-sm font-medium bg-[#1D4ED8] text-white rounded-lg hover:bg-[#1E40AF] disabled:opacity-40 transition-colors whitespace-nowrap"
                 >
                   <Upload className="w-4 h-4" />
-                  Upload {mediaType === 'pdf' ? 'PDF' : mediaType === 'audio' ? 'MP3' : mediaType === 'video' ? 'Video' : 'Image'}
+                  Upload {mediaType === 'text' ? 'Text' : mediaType === 'pdf' ? 'PDF' : mediaType === 'audio' ? 'MP3' : mediaType === 'video' ? 'Video' : 'Image'}
                 </button>
               )}
             </div>

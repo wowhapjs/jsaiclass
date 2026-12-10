@@ -20,12 +20,12 @@ import {
 import type { AuthUser, CommentItem, MediaSubmission, ProjectItem } from '../types';
 import { formatFileSize, formatRelativeTime } from '../lib/classroomStore';
 import { GoogleBadgeAvatar, GoogleLogoSvg } from './GoogleBadgeAvatar';
-import { AudioFrame, PdfFrame, ResilientImage } from './MediaFrame';
+import { AudioFrame, PdfFrame, ResilientImage, TextFrame, RecommendationStar } from './MediaFrame';
 import { UploadPanel } from './UploadPanel';
 import { CommentThread } from './CommentThread';
 import { ProjectVisibilityToggle } from './ProjectVisibilityToggle';
 
-type MediaFilter = 'all' | 'video' | 'image' | 'audio' | 'pdf';
+type MediaFilter = 'all' | 'video' | 'image' | 'audio' | 'pdf' | 'text';
 type SortKey = 'newest' | 'oldest' | 'comments' | 'author';
 
 interface ProjectDetailPageProps {
@@ -47,6 +47,8 @@ interface ProjectDetailPageProps {
   onDownloadAll?: ()=>Promise<void>;
   onRequestSignIn: () => void;
   onUploaded: (submission: MediaSubmission) => void;
+  onRecommend:(submission:MediaSubmission)=>void;
+  recommendationBusy:boolean;
   onDeleteSubmission: (submission: MediaSubmission) => void;
   onOpenCinema: (index: number, autoFullscreen: boolean) => void;
   onAddComment: (
@@ -77,6 +79,7 @@ export function ProjectDetailPage({
   onDownloadAll,
   onRequestSignIn,
   onUploaded,
+  onRecommend,recommendationBusy,
   onDeleteSubmission,
   onOpenCinema,
   onAddComment,
@@ -125,6 +128,8 @@ export function ProjectDetailPage({
   const imageCount = submissions.filter((s) => s.mediaType === 'image').length;
   const audioCount = submissions.filter((s) => s.mediaType === 'audio').length;
   const pdfCount = submissions.filter((s) => s.mediaType === 'pdf').length;
+  const textCount=submissions.filter(s=>s.mediaType==='text').length;
+  const star=(item:MediaSubmission)=>user&&user.uid!==item.uploaderUid?<RecommendationStar selected={!!item.recommendedByMe} busy={recommendationBusy} onClick={()=>onRecommend(item)}/>:null;
 
   const activeDetailSubmission = useMemo(
     () => submissions.find((s) => s.id === detailSubmissionId) || null,
@@ -248,7 +253,7 @@ export function ProjectDetailPage({
       {isLecturer && !user && (
         <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-xl bg-white border border-[#E4E4E7]">
           <p className="text-xs sm:text-sm text-[#52525B]">
-            Sign in with Google to sync all student images, videos, MP3 and PDF files uploaded to the class server.
+            Sign in with Google to sync all student images, videos, MP3, PDF and text files uploaded to the class server.
           </p>
           <button
             type="button"
@@ -282,7 +287,7 @@ export function ProjectDetailPage({
             </h2>
 
             <div
-              className="inline-flex items-center gap-1 p-1 bg-[#EFEFEC] rounded-lg"
+              className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#EFEFEC] rounded-lg max-w-full"
               role="group"
               aria-label="Filter submissions"
             >
@@ -293,13 +298,14 @@ export function ProjectDetailPage({
                   { id: 'image', label: `Images ${imageCount}` },
                   { id: 'audio', label: `MP3 ${audioCount}` },
                   { id: 'pdf', label: `PDF ${pdfCount}` },
+                  { id: 'text', label: `Text ${textCount}` },
                 ] as const
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setFilter(tab.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap tabular-nums ${
+                  className={`px-3 min-h-11 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap tabular-nums ${
                     filter === tab.id
                       ? 'bg-white text-[#111113] shadow-xs'
                       : 'text-[#52525B] hover:text-[#111113]'
@@ -332,6 +338,7 @@ export function ProjectDetailPage({
           </div>
         </div>
 
+        {user&&<p className="text-xs text-[#52525B]">Recommend one other person's work per project. Tap the star to choose, change or remove your recommendation.</p>}
         {/* Empty state */}
         {filteredSubmissions.length === 0 ? (
           <div className="bg-white border border-[#E4E4E7] rounded-2xl p-12 text-center space-y-3">
@@ -342,8 +349,8 @@ export function ProjectDetailPage({
             </p>
             <p className="text-sm text-[#52525B] max-w-md mx-auto leading-relaxed">
               {isLecturer
-                ? `Share /classupload/student/${project.slug} with your students so they can upload images, videos, MP3 and PDF files.`
-                : 'Select an image, video, MP3 or PDF file above to upload the first submission for this project.'}
+                ? `Share /classupload/student/${project.slug} with your students so they can upload images, videos, MP3, PDF and text files.`
+                : 'Select an image, video, MP3, PDF or text above to upload the first submission for this project.'}
             </p>
           </div>
         ) : isLecturer ? (
@@ -361,8 +368,8 @@ export function ProjectDetailPage({
                   key={item.id}
                   className="group bg-white border border-[#E4E4E7] rounded-2xl overflow-hidden flex flex-col hover:border-[#A1A1AA] transition-colors"
                 >
-                  <div className="relative aspect-[16/10] bg-[#050505] overflow-hidden">
-                    {item.mediaType === 'pdf' ? <PdfFrame key={item.id} src={item.mediaUrl} title={item.title} /> : item.mediaType === 'audio' ? <AudioFrame src={item.mediaUrl} title={item.title} /> : item.mediaType === 'video' ? (
+                  <div className={`relative bg-[#050505] overflow-hidden ${item.mediaType==='text'?'h-[340px]':'aspect-[16/10]'}`}>
+                    {item.mediaType === 'text' ? <TextFrame key={item.id} src={item.mediaUrl} title={item.title}/> : item.mediaType === 'pdf' ? <PdfFrame key={item.id} src={item.mediaUrl} title={item.title} /> : item.mediaType === 'audio' ? <AudioFrame src={item.mediaUrl} title={item.title} /> : item.mediaType === 'video' ? (
                       <video
                         src={item.mediaUrl}
                         muted
@@ -380,7 +387,7 @@ export function ProjectDetailPage({
                       />
                     )}
 
-                    {item.mediaType !== 'audio' && item.mediaType !== 'pdf' && <button
+                    {item.mediaType !== 'audio' && item.mediaType !== 'pdf' && item.mediaType !== 'text' && <button
                       type="button"
                       onClick={() => openCinemaForSubmission(item.id, false)}
                       aria-label={`View ${item.title}`}
@@ -401,6 +408,7 @@ export function ProjectDetailPage({
                       </span>
                     </button>}
 
+                    {star(item)}
                     {item.mediaType === 'audio' && <span className="pointer-events-none absolute top-3 left-3 w-7 h-7 rounded-full bg-black/70 text-white inline-flex items-center justify-center"><Music2 className="w-3.5 h-3.5" /></span>}
                     {item.mediaType === 'video' && (
                       <span className="pointer-events-none absolute top-3 left-3 w-7 h-7 rounded-full bg-black/70 text-white inline-flex items-center justify-center">
@@ -413,7 +421,7 @@ export function ProjectDetailPage({
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2 text-xs text-[#71717A]">
                         <span className="tabular-nums">
-                          {item.mediaType === 'pdf' ? 'PDF' : item.mediaType === 'audio' ? 'MP3' : item.mediaType === 'video' ? 'Video' : 'Image'}
+                          {item.mediaType === 'text' ? 'Text' : item.mediaType === 'pdf' ? 'PDF' : item.mediaType === 'audio' ? 'MP3' : item.mediaType === 'video' ? 'Video' : 'Image'}
                           {' · '}
                           {formatFileSize(item.fileSize)}
                           {' · '}
@@ -522,8 +530,8 @@ export function ProjectDetailPage({
                   key={item.id}
                   className="bg-white border border-[#E4E4E7] rounded-2xl overflow-hidden flex flex-col"
                 >
-                  <div className="relative aspect-[16/10] bg-[#050505] overflow-hidden">
-                    {item.mediaType === 'pdf' ? <PdfFrame key={item.id} src={item.mediaUrl} title={item.title} /> : item.mediaType === 'audio' ? <AudioFrame src={item.mediaUrl} title={item.title} /> : item.mediaType === 'video' ? (
+                  <div className={`relative bg-[#050505] overflow-hidden ${item.mediaType==='text'?'h-[340px]':'aspect-[16/10]'}`}>
+                    {item.mediaType === 'text' ? <TextFrame key={item.id} src={item.mediaUrl} title={item.title}/> : item.mediaType === 'pdf' ? <PdfFrame key={item.id} src={item.mediaUrl} title={item.title} /> : item.mediaType === 'audio' ? <AudioFrame src={item.mediaUrl} title={item.title} /> : item.mediaType === 'video' ? (
                       <video
                         src={item.mediaUrl}
                         controls
@@ -547,6 +555,7 @@ export function ProjectDetailPage({
                         />
                       </button>
                     )}
+                    {star(item)}
                   </div>
 
                   <div className="p-5 sm:p-6 space-y-4">
@@ -562,7 +571,7 @@ export function ProjectDetailPage({
                             {item.uploaderName}
                           </p>
                           <p className="text-[11px] text-[#71717A] tabular-nums">
-                            {item.mediaType === 'pdf' ? 'PDF' : item.mediaType === 'audio' ? 'MP3' : item.mediaType === 'video' ? 'Video' : 'Image'}
+                            {item.mediaType === 'text' ? 'Text' : item.mediaType === 'pdf' ? 'PDF' : item.mediaType === 'audio' ? 'MP3' : item.mediaType === 'video' ? 'Video' : 'Image'}
                             {' · '}
                             {formatFileSize(item.fileSize)}
                             {' · '}
@@ -702,8 +711,9 @@ export function ProjectDetailPage({
         >
           <div className="w-full max-w-6xl max-h-[92vh] bg-white rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 shadow-2xl border border-[#E4E4E7]">
             <div className="lg:col-span-7 bg-[#050505] flex flex-col justify-between min-h-[260px] lg:min-h-[560px]">
-              <div className="flex-1 flex items-center justify-center p-4 sm:p-6 overflow-hidden">
-                {activeDetailSubmission.mediaType === 'pdf' ? <PdfFrame key={activeDetailSubmission.id} src={activeDetailSubmission.mediaUrl} title={activeDetailSubmission.title} /> : activeDetailSubmission.mediaType === 'audio' ? <AudioFrame src={activeDetailSubmission.mediaUrl} title={activeDetailSubmission.title} /> : activeDetailSubmission.mediaType === 'video' ? (
+              <div className="relative flex-1 flex items-center justify-center p-4 sm:p-6 overflow-hidden min-h-0">
+                {star(activeDetailSubmission)}
+                {activeDetailSubmission.mediaType === 'text' ? <TextFrame key={activeDetailSubmission.id} src={activeDetailSubmission.mediaUrl} title={activeDetailSubmission.title}/> : activeDetailSubmission.mediaType === 'pdf' ? <PdfFrame key={activeDetailSubmission.id} src={activeDetailSubmission.mediaUrl} title={activeDetailSubmission.title} /> : activeDetailSubmission.mediaType === 'audio' ? <AudioFrame src={activeDetailSubmission.mediaUrl} title={activeDetailSubmission.title} /> : activeDetailSubmission.mediaType === 'video' ? (
                   <video
                     src={activeDetailSubmission.mediaUrl}
                     controls
@@ -750,7 +760,7 @@ export function ProjectDetailPage({
                       {activeDetailSubmission.uploaderName}
                     </p>
                     <p className="text-[11px] text-[#71717A] tabular-nums">
-                      {activeDetailSubmission.mediaType === 'pdf' ? 'PDF' : activeDetailSubmission.mediaType === 'audio' ? 'MP3' : activeDetailSubmission.mediaType === 'video' ? 'Video' : 'Image'}
+                      {activeDetailSubmission.mediaType === 'text' ? 'Text' : activeDetailSubmission.mediaType === 'pdf' ? 'PDF' : activeDetailSubmission.mediaType === 'audio' ? 'MP3' : activeDetailSubmission.mediaType === 'video' ? 'Video' : 'Image'}
                       {' · '}
                       {formatFileSize(activeDetailSubmission.fileSize)}
                       {' · '}
